@@ -14,9 +14,8 @@
 | `McLauncher.ps1` | 主逻辑 |
 | `AlfnessOverlay.ps1` | 游戏窗口右下角的角标 |
 | `config.ini` | 高级选项 |
-| `介绍.md` | 功能与优势介绍（给别人看的那份） |
 | `build\` | exe 的源码和打包脚本（`build.cmd` 重新生成 exe） |
-| `tests\` | 离线测试脚本（改完代码可以跑一下） |
+| `tests\` | 离线测试脚本 |
 
 ### exe 怎么工作
 
