@@ -1,181 +1,455 @@
-# Alfness-Launcher
-与Harness-deepseek-v4.1-flash合作完成的基于命令行的Minecraft Java Windows版离线启动器
+# Minecraft Java 一键启动器（通用版）
 
-**一个单文件、开箱即用的 Minecraft Java 版启动器。**
-把 JDK、游戏本体、资源、OptiFine、显卡适配全部包办，双击就能玩。
+双击 `start-minecraft.bat`，第一次会问你三件事：**离线玩家名 / Minecraft 版本 / 要不要 OptiFine**。
+选完自动保存，以后每次双击就是「校验 + 启动」。
 
-- 绿色便携，**全部逻辑都是可读的 PowerShell 源码**，改一行就生效
-- 只用 Windows 自带组件（PowerShell 5.1 / .NET Framework），不装任何运行库
-- 官方源下载（Mojang / Adoptium / optifine.net），不夹带修改版客户端
+同一套脚本通吃两种情况：**没显卡的服务器**（自动装 Mesa，用 CPU 软渲染）和**有核显/独显的机器**（直接用显卡）。
 
----
+## 文件说明
 
-## 一、它能干什么
-
-### 启动
-
-| 能力 | 说明 |
+| 文件 | 作用 |
 | --- | --- |
-| 自动装 Java | 先在本机找**版本对得上**的 JDK（Oracle / OpenJDK / 官方启动器自带的都算），找不到才下载 |
-| 自动下游戏 | 官方 `piston-meta` / `piston-data` 拉取客户端、依赖库、460MB 资源对象，全程 SHA1 校验 |
-| 版本随便选 | 官方清单里的任意正式版 / 快照，或者本地已经装好的任何版本 |
-| 多套登录配置 | 「配置1：离线XX」「配置2：离线XXX」，选完版本再选用哪套 |
-| 二次启动秒开 | 之后只做**本地完整性校验（不联网）**，文件坏了只补坏的那几个 |
+| **`Alfness-Launcher.exe`** | **双击这个**。单文件，脚本都打包在里面 |
+| `start-minecraft.bat` | 备用入口（直接跑同目录的 .ps1，调试用） |
+| `McLauncher.ps1` | 主逻辑 |
+| `AlfnessOverlay.ps1` | 游戏窗口右下角的角标 |
+| `config.ini` | 高级选项 |
+| `介绍.md` | 功能与优势介绍（给别人看的那份） |
+| `build\` | exe 的源码和打包脚本（`build.cmd` 重新生成 exe） |
+| `tests\` | 离线测试脚本（改完代码可以跑一下） |
 
-### OptiFine
+### exe 怎么工作
 
-| 能力 | 说明 |
+exe 里嵌入了 `McLauncher.ps1`、`AlfnessOverlay.ps1`、`config.ini`、`README.md`、`start-minecraft.bat`。
+运行时释放到**exe 同目录的 `app\`** 下（放不下就退到 `%LOCALAPPDATA%\Alfness-Launcher\app`），然后调用
+`powershell -File app\McLauncher.ps1`，把参数原样传进去。
+
+所以数据都在 `app\` 里：
+
+```
+Alfness-Launcher.exe
+app\
+  McLauncher.ps1  AlfnessOverlay.ps1  start-minecraft.bat
+  config.ini                              ← 你改过的不会被覆盖
+  config.ini.template                     ← 新版默认配置，供对比
+  state\                                   ← 设置、登录配置、安装清单
+  logs\                                    ← 启动器日志
+  runtime\                                 ← 自动下载的 JDK
+  .minecraft\                              ← 便携游戏目录（如果选了便携）
+```
+
+给朋友的只需要**一个 exe**。改了脚本想重新打包：跑 `build\build.cmd`。
+
+运行时自动生成：`runtime\`（JDK）、`.minecraft\`（游戏）、`state\`（设置 + 文件清单）、`logs\`（日志）。
+
+> 放在**有写权限**的位置（如 `D:\Minecraft\`），别放 `C:\Program Files\`。路径里有中文和空格没问题。
+
+## 第一次运行
+
+### 1. 游戏目录
+
+```
+  -- 游戏目录（.minecraft） --
+        1 = 本目录下的 .minecraft（便携，推荐）
+        2 = 官方启动器的 %APPDATA%\.minecraft（已存在，可复用存档 / 资源包）
+        3 = 手动输入路径
+```
+
+选 2 就能直接接着官方启动器那套存档 / 资源包 / 光影包用。
+命令行也能指定：`start-minecraft.bat -GameDir "D:\MC\.minecraft"`。
+
+### 2. 接下来做什么（**只有这个目录里已经有版本时才会问**）
+
+选完目录会立刻扫一遍本地版本。如果已经有已下载的版本：
+
+```
+  这个目录里已经有 34 个已下载的版本
+  -- 接下来做什么 --
+    [1] 启动已下载的版本
+    [2] 下载新版本
+```
+
+- 选 **1** → 直接列本地版本挑一个启动，**不会让你重下任何东西**
+- 选 **2** → 走下载流程
+
+目录里一个版本都没有时，跳过这一问，直接进下载流程。
+
+### 3. 选版本
+
+- **启动**分支：列本地已下载的版本（`26.1.2-OptiFine_K1_pre2` / `1.21.11-Fabric` / …），序号或版本名都能选
+- **下载**分支：列官方正式版清单，已下载的标 `已装`
+
+### 4. OptiFine（只有下载分支才问）
+
+自动读取 <https://optifine.net/downloads> 里**这个版本**官方提供的 OptiFine：
+
+```
+        [ 0] 不装 OptiFine（只玩原版）
+        [ 1] OptiFine HD U K1 pre2     22.06.2026
+        [ 2] OptiFine HD U K1 pre1     09.06.2026
+```
+
+选了某个的话，安装时会弹一次官方安装器，**需要点一次 Install**（官方没有静默参数）。
+
+### 5. 离线玩家名
+
+3–16 位，字母 / 数字 / 下划线。回车用默认值。
+
+⚠️ 离线 UUID 是按名字算的，**改名等于换玩家**，旧存档的背包会留在旧名字身上。
+
+## 下载时会看到什么
+
+单个文件是流式的，边下边刷新一行：
+
+```
+  client.jar [##########----------]  46.2%   17.6 MB / 38.1 MB   6.4 MB/s   ETA 0m03s
+```
+
+- 大文件（客户端 jar 38MB、icu4j 14MB、JDK 200MB、Mesa）走流式，速度和剩余时间实时更新
+- 几千个小资源文件走 48 并发批量，按「已下字节 / 总字节」显示总进度
+- 速度是瞬时值做了平滑，不会乱跳；网络断了会自动重试（最多 3 次）
+
+## 然后自动做的事
+
+1. **找 Java** — 先在本机找**版本对得上**的 JDK（Oracle / OpenJDK / 官方启动器自带的都算），找不到才下载。详见下面「JDK 检测」。
+2. **下原版** — 官方 `piston-meta` / `piston-data` / `libraries.minecraft.net` / `resources.download.minecraft.net`，约 500MB，带 SHA1 校验 + 48 并发。
+3. **下 OptiFine**（如果选了）— 走官方 `(Mirror)` 链路。
+4. **装 Mesa**（仅限没有显卡的机器）— 把 `opengl32.dll` 放进 JDK 的 `bin`。
+5. **装 OptiFine**（如果选了）— 弹安装器，点一次 Install，脚本轮询检测到就自动继续。
+6. **启动**。
+
+## JDK 检测
+
+**不会无脑下载。** 需要哪个 Java 版本由游戏版本的 JSON 决定（26.1.2 是 Java 25，1.21.11 是 Java 21…），脚本按这个去本机找：
+
+| 来源 | 位置 |
 | --- | --- |
-| 自动列版本 | 直接解析 optifine.net 下载页，列出该 Minecraft 版本官方提供的所有 OptiFine |
-| 走镜像通道 | 用 `(Mirror)` 链路（`adloadx` → `downloadx`），绕开广告跳转，四级兜底 |
-| 失败不挡路 | 拿不到 jar 就自动跳过，照常启动原版，只在日志里记一笔 |
+| 本启动器自己装的 | `runtime\jdk<主版本>` |
+| **Oracle** | `C:\Program Files\Java\jdk-25` / `jdk-21` / `jre1.8.0_x` … |
+| 其它发行版 | `Eclipse Adoptium`、`Microsoft`、`Amazon Corretto`、`Zulu`、`BellSoft`、`Semeru` |
+| **官方启动器自带** | `%APPDATA%\.minecraft\runtime\java-runtime-*\windows-x64\...` |
 
-### 没有显卡也能跑
+每个候选都会真的跑一次 `java -version` 取主版本号，**必须完全等于**该游戏版本要求的版本才算数（Java 21 跑不了 26.1.2，Java 26 也不一定兼容 Mojang 的启动参数）。
 
-| 能力 | 说明 |
-| --- | --- |
-| 自动识别 | 认到 NVIDIA / AMD / Intel 就用显卡；ASPEED、Microsoft Basic Display、Hyper-V 等一律走软渲染 |
-| CPU 当 GPU | 自动装 Mesa3D 的 `opengl32.dll` 到 JDK 目录，用 llvmpipe 纯 CPU 渲染 |
-| 不用你配 | 环境变量、DLL 位置全部自动处理 |
+找到了就打印：
 
-### 兼容别人的启动器
+```
+[OK] 检测到本机已有的 Java 25：C:\Program Files\Java\jdk-25.0.4.1
+```
 
-| 能力 | 说明 |
-| --- | --- |
-| 版本隔离 | 自动识别 PCL2 / HMCL 的隔离设置，隔离版本的 `--gameDir` 会正确指向版本目录，mod 和资源包才生效 |
-| 直接开别人的版本 | 本地已装的版本（PCL2 / HMCL / 官方装的）**不重新下载**，直接用它自己的 json 启动 |
-| 不碰你的东西 | 不动对方的 OptiFine、mod、存档；配置文件改过的也不会被覆盖 |
+都没有才下载 Temurin 到 `runtime\jdk<主版本>`。
 
-### 体验细节
+想钉死某个 JDK：`config.ini` 里取消注释 `jdk_dir = D:\Java\jdk-25`（但仍会校验版本号，对不上会忽略并继续找）。
 
-| 能力 | 说明 |
-| --- | --- |
-| 实时进度 | 单行刷新：进度条 + 已下/总大小 + **实时速度** + 剩余时间 |
-| 日志窗口 | 启动器自己关掉，另开一个 cmd 专门显示 Minecraft 日志，崩溃时停留 60 秒让你看清错误 |
-| 右下角角标 | 游戏窗口右下角显示 `Alfness-Launcher`，进主菜单自动隐藏 |
-| 单文件分发 | 只要一个 150KB 的 exe，脚本全在里面 |
+## 第二次及以后
 
----
-
-## 二、优势
-
-### 1. 全部逻辑可见、可改
-
-不是编译好的黑盒。`McLauncher.ps1` 就是全部实现，2000 多行、中文注释、函数分块清晰。
-想改内存策略、想换下载源、想加自己的角标文字——打开就能改，改完 `build\build.cmd` 重新打包。
-
-### 2. 零运行库依赖
-
-只用 Windows 自带的 **PowerShell 5.1** 和 **.NET Framework 4.x**，不需要装 Java（它会自己装）、不需要 Node、不需要 Python。
-打包用的 `csc.exe` 也是系统自带的，**离线就能重新编译**。
-
-### 3. 便携、绿色
-
-所有数据都在 `app\` 里：设置、登录配置、日志、JDK、游戏目录。
-删文件夹就是卸载，不写注册表、不留残留。
-
-### 4. 该聪明的都聪明了
-
-- JDK 不是无脑下载：先扫三个位置（本启动器 / Program Files\Java / 官方启动器 runtime），版本号必须精确匹配
-- 显卡不是猜的：白名单判定，认不到真显卡就用 CPU
-- 版本隔离不是猜的：先读 PCL2 的 `Setup.ini`、再读 HMCL 的配置、最后才看目录特征，还可以手动 `i` 覆盖
-- 下载不是傻等：大文件流式带速度，小文件 48 并发
-
-### 5. 行为可预测
-
-每个动作都写日志（`app\logs\launcher-*.log`），启动命令原样保存成 `app\state\last-command.txt`，出问题能对着复现，不用猜。
-
-### 6. 有测试兜底
-
-9 个离线测试脚本 + 内置自检，**共 189 项断言**，覆盖版本解析、类路径拼装、版本隔离、向导流程、OptiFine 页面解析、JDK 检测、下载进度、jar 识别。
-改完代码跑一遍就知道有没有砸坏东西。
-
----
-
-## 三、怎么用
-
-1. 把 `Alfness-Launcher.exe` 放到任意有写权限的目录（**不要放 `C:\Program Files`**）
-2. 双击
-3. 第一次会问四件事：**游戏目录 → 启动还是下载 → 版本 → 登录配置**
-
-之后每次双击：
+双击后先问你要干什么：
 
 ```
   ================= Minecraft =================
     [1] 启动已下载的版本（34 个）
     [2] 下载新版本
-    [ s] 重新设置
-    当前版本：26.1.2-OptiFine_K1_pre2
-    回车 = 启动 26.1.2-OptiFine_K1_pre2
+    [ s] 重新设置（目录 / 名字 / OptiFine）
+    当前版本：26.1.2
+    回车 = 启动 26.1.2
 ```
 
-**回车就走人。**
+- **回车** → 直接启动当前版本（只查本地，不联网）
+- **[1]** → 列出本地已下载的版本，挑一个启动
+- **[2]** → 列出官方正式版清单，挑一个下载
+- **[s]** → 重开设置向导
 
-### 命令行
+### [1] 已下载列表
+
+```
+  ========== 启动已下载的版本 ==========
+    [1] 26.1.2-OptiFine_K1_pre2        OptiFine   ← 当前
+    [2] 1.21.11-Fabric 0.19.2          OptiFine
+    [3] 1.17.1                         原版
+    [ i] 手动切换当前版本的隔离状态
+    [ b] 返回
+```
+
+选序号或直接输版本名都行；`i` 改隔离状态，`b` 回上一层。
+
+### [2] 下载列表
+
+```
+  ========== 下载新版本 ==========
+    [ 1] 26.3         2026-09-15
+    [ 2] 26.1.2       2026-04-09  已装
+    [ 3] 1.21.11      2025-12-09  已装
+    [ m] 手动输入版本号（正式版 / 快照都行）
+    [ b] 返回
+```
+
+已下载的会标 `已装`，挑它们**等于直接启动**，不会重新下载。
+挑一个没装过的才会进入下载流程（先问 OptiFine，再开始下载）。
+
+选完只做**本地完整性校验**：比对 `state\install-manifest.json`，通过就直接启动。文件坏了只补坏的那几个。
+
+嫌每次多按一次回车：`config.ini` 里 `ask_version = false`，就变成纯一键启动。
 
 ```bat
-Alfness-Launcher.exe                   :: 正常启动（弹菜单）
-Alfness-Launcher.exe -Setup            :: 重新走设置向导
-Alfness-Launcher.exe -GameDir "D:\MC\.minecraft"
-Alfness-Launcher.exe -SkipOptiFine     :: 本次不加载 OptiFine
-Alfness-Launcher.exe -ForceUpdate      :: 强刷清单 / 修复
-Alfness-Launcher.exe -DeepVerify       :: 连 SHA1 一起校验
-Alfness-Launcher.exe -CheckOnly        :: 只校验不启动
-Alfness-Launcher.exe -DryRun           :: 只打印命令行
-Alfness-Launcher.exe -SelfTest         :: 跑内置自检
+start-minecraft.bat                 :: 日常：版本列表 → 校验 → 启动
+start-minecraft.bat -Setup          :: 重新设置 名字 / 版本 / OptiFine
+start-minecraft.bat -SkipOptiFine   :: 这次不加载 OptiFine
+start-minecraft.bat -ReinstallOptiFine
+start-minecraft.bat -DeepVerify     :: 连 SHA1 一起校验
+start-minecraft.bat -CheckOnly      :: 只校验不启动（不弹版本列表）
+start-minecraft.bat -ForceUpdate    :: 强制刷新官方清单 / 修复
+start-minecraft.bat -DryRun         :: 只打印启动命令行（不弹版本列表）
+start-minecraft.bat -SelfTest       :: 跑内置自检
 ```
 
----
+## 游戏窗口右下角的角标
 
-## 四、适合谁
+默认 `badge = true`：Minecraft 加载完（窗口出来）后，窗口**右下角**会出现一行 `Alfness-Launcher`，
+和左下角那行 "Mojang AB" 版权字样对称的位置。
 
-**适合**
-- 想在**没有显卡的服务器 / 云主机**上跑 Minecraft（软渲染自动配好）
-- 平时用 PCL2 / HMCL，但想要一个**能改、能审计**的备用启动器
-- 需要**批处理 / 定时启动**（有完整命令行参数）
-- 讨厌装一堆运行库，想要绿色便携
+**进主菜单（单人游戏 / 多人游戏）后自动隐藏**，就跟加载画面一起结束。
 
-**不适合**
-- 需要正版账号联机（本项目只做**离线模式**，单人 / 局域网）
-- 需要 mod 管理器、整合包市场、存档云同步（用 PCL2 / HMCL 更合适）
-- 需要 OptiFine 全自动安装（官方安装器必须手点一次 Install）
+实现方式是一个**透明、点击穿透、置顶**的小窗口，跟着游戏窗口移动：
 
----
+- 不挡操作（点击穿透），不抢焦点
+- 窗口移动 / 改变大小时会跟着走
+- 游戏最小化时自动隐藏，退出后自动消失
+- **全屏独占模式下看不到**（系统不允许外部窗口盖在上面）；窗口化或无边框全屏正常
 
-## 五、已知限制
+### 怎么判断"加载完了"
 
-| 限制 | 原因 |
+游戏没有专门日志说"到主菜单了"，所以用两个信号：
+
+1. **Realms 可用性检查** —— 只有进主菜单才会跑，日志里出现 `RealmsAvailability` / `Couldn't connect to realms` 就立刻隐藏
+2. **日志停止增长** —— 资源加载完成后游戏停在主菜单，`latest.log` 不再变大；连续 3 秒没新增、且距角标出现已 8 秒，就隐藏
+
+两条都不满足时（比如加载特别慢、日志一直在滚）角标会一直留着，加载完才收。
+
+```ini
+badge = true
+badge_text = Alfness-Launcher
+badge_hide_on_menu = true    # false = 一直显示到游戏退出
+```
+
+字号、颜色、位置偏移在 `AlfnessOverlay.ps1` 里（`$fontSize`、`ForeColor`、末尾 `-4 / -3`）。
+判定的三个阈值（8 秒 / 3 秒 / 120 秒兜底）也在那个文件里。
+
+## 启动后的窗口
+
+默认 `log_window = true`：**启动器窗口自己关掉，另开一个 cmd 窗口跑游戏**，Minecraft 的日志就打在那边。
+
+```
+ ------------------------------------------------------------
+  Minecraft 26.1.2-OptiFine_K1_pre2
+  This window shows the game log.
+  Closing this window will also stop Minecraft.
+ ------------------------------------------------------------
+[21:26:04] [main/INFO]: Launching target 'fabricclient' with arguments [...]
+...
+ ============================================================
+  Minecraft exited with code 1
+  Window stays open 60 seconds so you can read the error.
+ ============================================================
+```
+
+- 用 `start` 开的窗口，**真正独立的控制台**，启动器窗口关掉不影响游戏
+- 报错退出时窗口会停 60 秒（正常退出停 3 秒），不会一闪而过
+- 每次启动会把完整命令写进 `state\run-last.cmd`，它自带 `cd /d` 切目录，**可以直接双击复现**
+- 想完全静默（后台 `javaw`，不弹窗口）：`log_window = false`；
+  这时还想在启动器窗口里看输出就开 `keep_console = true`
+
+> 两个坑踩过：`pause` 在 stdin 被重定向时会立刻返回（窗口闪一下就没）；直接
+> `Start-Process` 一个 .cmd 时子进程可能挂在启动器的控制台上，父窗口一关就被带走。
+> 现在用 `start` 开新控制台 + `ping` 做延时，两个问题都绕开了。
+
+## 登录配置（多套离线账号）
+
+第一次运行时填的玩家名会**自动存成「配置1」**（`state\profiles.json`）。
+以后每次**选完版本**都会问用哪套：
+
+```
+  -- 选择登录配置 --
+    [1] 配置1：离线999        ← 当前
+    [2] 配置2：离线Extra_1
+    [3] 新建配置
+    选择 [1/3]，回车 = 当前
+```
+
+- 只有**一套**配置时不会问，直接用
+- 选 `新建配置` 会再问一次名字，存成 `配置N`
+- 名字重复不会新建第二份，直接复用已有的那套
+- 选中的那套会覆盖 `settings.json` 里的 `username`，下次默认还是它
+
+配置文件长这样（`state\profiles.json`）：
+
+```json
+{
+  "profiles": [
+    { "id": 1, "name": "配置1", "username": "999",     "created": "..." },
+    { "id": 2, "name": "配置2", "username": "Extra_1", "created": "..." }
+  ]
+}
+```
+
+> 离线 UUID 是按名字算的，**不同配置 = 不同玩家**，各自的存档进度互不相干。
+
+## 版本隔离（mods / 资源包分版本放）
+
+不同电脑上的 `.minecraft` 可能来自不同启动器（PCL2 / HMCL / 官方 / 手搓），里面隔离和公用的版本混着放。
+脚本**不绑定任何启动器**，按下面四级判定，任何一台机器都能用：
+
+| 优先级 | 依据 | 说明 |
+|---|---|---|
+| 1 | `config.ini` 的 `version_isolation` | `always` / `never` 一锤定音，压过一切 |
+| 2 | `versions\<版本>\.mclauncher-isolation` | 单个版本手动纠正，内容写 `isolated` 或 `shared` |
+| 3 | 启动器自己的记录 | PCL2 的 `PCL\Setup.ini`（`VersionArgumentIndieV2` / `VersionArgumentIndie`）、HMCL 的 `hmcl.json` → `versionConfigs[].independent`、`hmclversion.cfg` |
+| 4 | 目录内容特征 | 版本目录里有 `mods` / `resourcepacks` / `saves` / `shaderpacks` / `options.txt` / `config` 就算隔离 |
+
+第 4 级是真正的兜底：**不管哪个启动器做的隔离，都会在版本目录里留下这些文件夹**。
+
+判定结果决定 `--gameDir`：
+
+| 指向 | 隔离版本 | 公用版本 |
+|---|---|---|
+| `--gameDir` | `<.minecraft>\versions\<版本>` | `<.minecraft>` |
+| `--assetsDir` | `.minecraft\assets`（始终公共） | 同左 |
+| `-cp` 类路径 | `.minecraft\libraries`（始终公共） | 同左 |
+| natives | `.minecraft\natives\<版本>` | 同左 |
+
+### 判错了怎么办
+
+启动时菜单里按 **`i`** 直接切换当前版本的隔离状态：
+
+```
+    [ n] 安装 / 下载其它版本…
+    [ s] 重新设置（目录 / 名字 / 版本 / OptiFine）
+    [ i] 切换 26.1.2 的隔离状态（现在：公用）
+```
+
+切换会把结果写到 `versions\<版本>\.mclauncher-isolation`，永久生效、换电脑带回目录也跟着走。
+也可以直接改 `config.ini` 的 `version_isolation`：`auto`（默认）/ `always` / `never`。
+
+## 用别家启动器装的版本
+
+如果某个版本是你用 PCL2 / HMCL / 官方启动器装的（`.minecraft\versions\<版本>\` 里有 json 和 jar），
+脚本**直接用它自己的 json 启动，不重新下载**，也不碰它自带的 OptiFine / mod：
+
+```
+[STEP] == 使用本地已有版本 26.1.2-OptiFine_K1_pre2（不重新下载） ==
+[OK  ] 检测到本机已有的 Java 25：C:\Program Files\Java\jdk-25.0.4.1
+[OK  ] 版本隔离：游戏目录 → D:\Minecraft\.minecraft\versions\26.1.2-OptiFine_K1_pre2
+```
+
+版本菜单里会标出来：`[1] 26.1.2-OptiFine_K1_pre2   隔离+OptiFine`。
+列表超过 20 个时可以直接输入版本名选中。
+
+## OptiFine 下载细节
+
+官方有两个按钮：
+
+- **Download** → `adfoc.us` 广告跳转，中间还夹一层，脚本不碰。
+- **(Mirror)** → `optifine.net/adloadx?f=<文件>`，**不经过广告站**，一般 302 到 `downloadx?f=<文件>&x=<令牌>`，重定向完直接就是 jar。
+
+脚本走 **(Mirror)**，依次尝试：
+
+1. `adloadx?f=<文件>` 直连（跟随重定向）
+2. 上一步若返回网页，从里面抠出 `downloadx?f=...&x=...` 再下一次
+3. `config.ini` 里的 `optifine_url`（从浏览器抓到的完整链接）
+4. `downloadx?f=<文件>` 直连
+
+每一步都验文件头是不是 `PK`（zip/jar），拿到网页就换下一个。**全部失败就自动跳过 OptiFine，照常启动原版**，只在日志里记警告——不会卡住你。
+
+要更稳的话：浏览器下好 jar，填 `config.ini` 的 `optifine_jar_path`，跟令牌完全无关。
+
+## 显卡：自动判断
+
+判定是**白名单**：检测到 `Intel(R)` / `AMD Radeon` / `NVIDIA` 才用硬件 OpenGL，其他（ASPEED 服务器 BMC、Microsoft Basic Display、Hyper-V、VMware、查不到）一律装 Mesa 走 CPU。
+
+- 有显卡：不下载 Mesa，不需要 7-Zip。
+- 无显卡：Mesa 的 `opengl32.dll` 落在 `runtime\jdk25\bin`，并设 `GALLIUM_DRIVER=llvmpipe`。
+
+**远程桌面是个例外**：RDP 会话里硬件 OpenGL 通常只有 1.1，MC 会崩在 `GLFW error` 或黑屏。
+这时把 `config.ini` 的 `software_gl` 改成 `always`，改走 CPU 渲染。
+
+## 配置分工
+
+| 文件 | 管什么 |
 | --- | --- |
-| 只能离线玩 | 不处理微软账号登录，联机进正版验证服务器会失败 |
-| OptiFine 要手点一次 | 官方安装器没有命令行静默参数 |
-| 独占全屏看不到角标 | Windows 不允许外部窗口盖在独占全屏上 |
-| 无显卡时帧率低 | CPU 软渲染，1080p 大约 5–15 FPS，属正常 |
-| 需要桌面会话 | GLFW 要建窗口，纯后台 / 无登录会话跑不起来（RDP 可以） |
-| 未签名 | 可能被杀软误报，加信任区即可 |
+| `state\settings.json` | 向导的答案（名字 / 版本 / OptiFine），**优先级高** |
+| `config.ini` | 内存、显卡模式、目录、兜底链接等 |
 
----
+想改名字/版本/OptiFine → `-Setup`。
+想改内存/显卡 → 直接编辑 `config.ini`。
 
-## 六、文件结构
+## 给 exe 签名
 
-```
-Alfness-Launcher.exe          ← 只给这一个文件就能跑
-app\                          ← 首次运行自动生成
-  McLauncher.ps1                主逻辑
-  AlfnessOverlay.ps1            右下角角标
-  config.ini                    高级选项（改过的不会被覆盖）
-  config.ini.template           新版默认配置
-  state\                        设置、登录配置、安装清单
-  logs\                         启动器日志
-  runtime\                      自动下载的 JDK
-  .minecraft\                   便携游戏目录（如果选了这个）
-build\
-  build.cmd                     重新打包 exe
-  sign.cmd / sign.ps1           签名
-  Program.cs                    exe 外壳源码
+Windows 看一个 exe 可不可信，看的是**代码签名证书**，不是文件名。有两条路：
+
+### 路线 A：自签名（免费，只适合自己用）
+
+```bat
+cd build
+sign.cmd
 ```
 
----
+它做的事：
 
-写在最后
-如果要基于这个开发，请引用仓库链接
-——Alfred Chen
+1. 生成一张 5 年期的代码签名证书（`CN=Alfness Launcher`），存进 `当前用户\个人`
+2. 导出成 `Alfness-Launcher.cer`
+3. 把这证书导入「**当前用户 → 受信任的根证书颁发机构**」（只有这台机器信）
+4. 用 `Set-AuthenticodeSignature` 签名，带时间戳
+5. 验证并打印状态
+
+**局限**：别人拿到你的 exe 仍然会警告——因为他们的电脑里没有这张自签证书。
+想给别人用，把 `Alfness-Launcher.cer` 一起发过去，让他们手动导入到「受信任的根」。
+
+> 自签名**不能让杀软闭嘴**。360/火绒 判定看的是行为特征和信誉，不是有没有签名。
+
+### 路线 B：正式证书（要给很多人用时）
+
+1. 找 CA 买代码签名证书（DigiCert / Sectigo / SSL.com），约 ¥1000–3000/年
+2. **2023 年 6 月起，OV/EV 证书必须放硬件 UKey 或云 HSM**，不能再下载 pfx
+3. 用 CA 给的工具（或 `signtool`）签名：
+
+```bat
+signtool sign /sha1 <证书指纹> /fd sha256 /tr http://timestamp.digicert.com /td sha256 Alfness-Launcher.exe
+```
+
+`signtool.exe` 在 Windows SDK 的「Signing Tools for Desktop Apps」里，或者装 Visual Studio 时勾上。
+
+- **EV 证书**：SmartScreen 立刻就有信誉，双击不弹警告
+- **OV 证书**：刚开始还是会弹，要下载量攒几周才消
+
+如果你已经有 pfx（比如从 UKey 导出过），可以直接：
+
+```bat
+cd build
+sign.cmd -PfxPath D:\cert\mycert.pfx -PfxPassword 你的密码
+```
+
+### 其实你可能不需要签名
+
+自己用的话，签名解决不了什么——真正烦人的是杀软误报，而签名不影响它。更实际的做法：
+
+- Windows Defender：设置 → 病毒和威胁防护 → 排除项 → 添加 `D:\Java harness\mc-26.1.2` 文件夹
+- 360/火绒：信任区里加同一个路径
+- 或者干脆用 `start-minecraft.bat` 当入口（脚本文件不会被当 PE 扫描得那么狠）
+
+## 排查
+
+日志：`logs\launcher-*.log`（脚本）、`.minecraft\logs\latest.log`（游戏）。
+
+| 现象 | 处理 |
+| --- | --- |
+| 向导里读不到版本列表 | 没网或 Mojang 被墙；可以选「手动输入版本号」 |
+| OptiFine 那步跳过 | 正常降级。看日志里 4 个入口各自失败原因，或用 `optifine_jar_path` 手动指定 |
+| `GLFW error` / 黑屏 | 多半是 RDP 里跑，改 `software_gl = always` |
+| 改版本后启动失败 | 换版本会重新下载该版本文件；`-ForceUpdate` 重来一次 |
+| 提示文件缺失 | `start-minecraft.bat -ForceUpdate` |
+| Java 版本报错 | 删掉 `runtime\jdk25` 重跑 |
+
+## 注意
+
+- 离线模式只适合**单人 / 局域网**，联机进正版验证服务器需要正版账号。
+- 下载的都是官方文件（Mojang CDN、Adoptium、optifine.net），不含修改版客户端。
+- OptiFine 预览版可能与 Forge 不兼容，官方页面有标注。
