@@ -1,7 +1,5 @@
-# Minecraft Java 一键启动器（通用版）
+# Minecraft Java Alfness-Launcher（通用版）
 
-双击 `start-minecraft.bat`，第一次会问你三件事：**离线玩家名 / Minecraft 版本 / 要不要 OptiFine**。
-选完自动保存，以后每次双击就是「校验 + 启动」。
 
 同一套脚本通吃两种情况：**没显卡的服务器**（自动装 Mesa，用 CPU 软渲染）和**有核显/独显的机器**（直接用显卡）。
 
