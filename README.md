@@ -5,11 +5,11 @@
 
 ## 下载
 
-蓝奏云：https://wwane.lanzoum.com/i9LNH4hw040d
-密码:b8ot
+蓝奏云
+https://wwane.lanzoum.com/iIsMN4hx159a
+密码:fv5e
 
-Release：
-https://github.com/Alfred0717/Alfness-Launcher/releases/tag/exe
+Github Release：https://github.com/Alfred0717/Alfness-Launcher/releases
 
 ## 文件说明
 
