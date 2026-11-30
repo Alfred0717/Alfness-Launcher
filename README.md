@@ -5,6 +5,14 @@
 
 同一套脚本通吃两种情况：**没显卡的服务器**（自动装 Mesa，用 CPU 软渲染）和**有核显/独显的机器**（直接用显卡）。
 
+## 下载
+
+蓝奏云：https://wwane.lanzoum.com/i9LNH4hw040d
+密码:b8ot
+
+Release：
+https://github.com/Alfred0717/Alfness-Launcher/releases/tag/exe
+
 ## 文件说明
 
 | 文件 | 作用 |
