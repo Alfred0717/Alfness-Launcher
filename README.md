@@ -319,11 +319,6 @@ start-minecraft.bat -SelfTest       :: 跑内置自检
 
 ## OptiFine 下载细节
 
-官方有两个按钮：
-
-- **Download** → `adfoc.us` 广告跳转，中间还夹一层，脚本不碰。
-- **(Mirror)** → `optifine.net/adloadx?f=<文件>`，**不经过广告站**，一般 302 到 `downloadx?f=<文件>&x=<令牌>`，重定向完直接就是 jar。
-
 脚本走 **(Mirror)**，依次尝试：
 
 1. `adloadx?f=<文件>` 直连（跟随重定向）
