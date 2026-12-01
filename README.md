@@ -111,7 +111,7 @@ app\
 ```
 
 - 大文件（客户端 jar 38MB、icu4j 14MB、JDK 200MB、Mesa）走流式，速度和剩余时间实时更新
-- 几千个小资源文件走 48 并发批量，按「已下字节 / 总字节」显示总进度
+- 几千个小资源文件走 64 并发批量，按「已下字节 / 总字节」显示总进度
 - 速度是瞬时值做了平滑，不会乱跳；网络断了会自动重试（最多 3 次）
 
 ## 然后自动做的事
@@ -120,7 +120,7 @@ app\
 2. **下原版** — 官方 `piston-meta` / `piston-data` / `libraries.minecraft.net` / `resources.download.minecraft.net`，约 500MB，带 SHA1 校验 + 48 并发。
 3. **下 OptiFine**（如果选了）— 走官方 `(Mirror)` 链路。
 4. **装 Mesa**（仅限没有显卡的机器）— 把 `opengl32.dll` 放进 JDK 的 `bin`。
-5. **装 OptiFine**（如果选了）— 弹安装器，点一次 Install，脚本轮询检测到就自动继续。
+5. **装 OptiFine,Fabric,Fabric api,Forge**（如果选了）— 弹安装器，点一次 Install，脚本轮询检测到就自动继续。
 6. **启动**。
 
 ## JDK 检测
@@ -207,37 +207,6 @@ start-minecraft.bat -DryRun         :: 只打印启动命令行（不弹版本�
 start-minecraft.bat -SelfTest       :: 跑内置自检
 ```
 
-## 游戏窗口右下角的角标
-
-默认 `badge = true`：Minecraft 加载完（窗口出来）后，窗口**右下角**会出现一行 `Alfness-Launcher`，
-和左下角那行 "Mojang AB" 版权字样对称的位置。
-
-**进主菜单（单人游戏 / 多人游戏）后自动隐藏**，就跟加载画面一起结束。
-
-实现方式是一个**透明、点击穿透、置顶**的小窗口，跟着游戏窗口移动：
-
-- 不挡操作（点击穿透），不抢焦点
-- 窗口移动 / 改变大小时会跟着走
-- 游戏最小化时自动隐藏，退出后自动消失
-- **全屏独占模式下看不到**（系统不允许外部窗口盖在上面）；窗口化或无边框全屏正常
-
-### 怎么判断"加载完了"
-
-游戏没有专门日志说"到主菜单了"，所以用两个信号：
-
-1. **Realms 可用性检查** —— 只有进主菜单才会跑，日志里出现 `RealmsAvailability` / `Couldn't connect to realms` 就立刻隐藏
-2. **日志停止增长** —— 资源加载完成后游戏停在主菜单，`latest.log` 不再变大；连续 3 秒没新增、且距角标出现已 8 秒，就隐藏
-
-两条都不满足时（比如加载特别慢、日志一直在滚）角标会一直留着，加载完才收。
-
-```ini
-badge = true
-badge_text = Alfness-Launcher
-badge_hide_on_menu = true    # false = 一直显示到游戏退出
-```
-
-字号、颜色、位置偏移在 `AlfnessOverlay.ps1` 里（`$fontSize`、`ForeColor`、末尾 `-4 / -3`）。
-判定的三个阈值（8 秒 / 3 秒 / 120 秒兜底）也在那个文件里。
 
 ## 启动后的窗口
 
@@ -274,7 +243,7 @@ badge_hide_on_menu = true    # false = 一直显示到游戏退出
 
 ```
   -- 选择登录配置 --
-    [1] 配置1：离线999        ← 当前
+    [1] 配置1：离线XXX      ← 当前
     [2] 配置2：离线Extra_1
     [3] 新建配置
     选择 [1/3]，回车 = 当前
@@ -388,9 +357,9 @@ badge_hide_on_menu = true    # false = 一直显示到游戏退出
 
 ## 给 exe 签名
 
-Windows 看一个 exe 可不可信，看的是**代码签名证书**，不是文件名。有两条路：
+Windows 看一个 exe 可不可信，看的是**代码签名证书**，不是文件名。
 
-### 路线 A：自签名（免费，只适合自己用）
+### 自签名
 
 ```bat
 cd build
@@ -405,32 +374,7 @@ sign.cmd
 4. 用 `Set-AuthenticodeSignature` 签名，带时间戳
 5. 验证并打印状态
 
-**局限**：别人拿到你的 exe 仍然会警告——因为他们的电脑里没有这张自签证书。
-想给别人用，把 `Alfness-Launcher.cer` 一起发过去，让他们手动导入到「受信任的根」。
 
-> 自签名**不能让杀软闭嘴**。360/火绒 判定看的是行为特征和信誉，不是有没有签名。
-
-### 路线 B：正式证书（要给很多人用时）
-
-1. 找 CA 买代码签名证书（DigiCert / Sectigo / SSL.com），约 ¥1000–3000/年
-2. **2023 年 6 月起，OV/EV 证书必须放硬件 UKey 或云 HSM**，不能再下载 pfx
-3. 用 CA 给的工具（或 `signtool`）签名：
-
-```bat
-signtool sign /sha1 <证书指纹> /fd sha256 /tr http://timestamp.digicert.com /td sha256 Alfness-Launcher.exe
-```
-
-`signtool.exe` 在 Windows SDK 的「Signing Tools for Desktop Apps」里，或者装 Visual Studio 时勾上。
-
-- **EV 证书**：SmartScreen 立刻就有信誉，双击不弹警告
-- **OV 证书**：刚开始还是会弹，要下载量攒几周才消
-
-如果你已经有 pfx（比如从 UKey 导出过），可以直接：
-
-```bat
-cd build
-sign.cmd -PfxPath D:\cert\mycert.pfx -PfxPassword 你的密码
-```
 
 ### 其实你可能不需要签名
 
