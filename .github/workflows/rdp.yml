@@ -1,4 +1,4 @@
-name: Windows Web Desktop (noVNC Fixed)
+name: Windows Web Desktop (noVNC + bore)
 
 on:
   workflow_dispatch:
@@ -21,6 +21,7 @@ jobs:
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
           Start-Service tvnserver -ErrorAction SilentlyContinue
+          Set-Service tvnserver -StartupType Automatic
         shell: powershell
 
       - name: Setup noVNC
@@ -31,57 +32,62 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      # 强制监听 0.0.0.0，并直接读取网页源代码测试
       - name: Start websockify
         run: |
-          $args = "-m", "websockify", "--web", "./noVNC-master/", "0.0.0.0:6080", "127.0.0.1:5900"
-          $proc = Start-Process -FilePath "python" -ArgumentList $args -RedirectStandardOutput "web_out.log" -RedirectStandardError "web_err.log" -PassThru -NoNewWindow
+          $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c python -m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900 > web.log 2>&1" -PassThru -NoNewWindow
           
-          Write-Host "Waiting for websockify to start..."
-          Start-Sleep -Seconds 4
+          $isReady = $false
+          for ($i=0; $i -lt 15; $i++) {
+              Start-Sleep -Seconds 2
+              $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
+              if ($test.TcpTestSucceeded) {
+                  $isReady = $true
+                  break
+              }
+          }
           
-          Write-Host "--- Testing local 6080 port ---"
-          try {
-              $response = Invoke-WebRequest -Uri "http://127.0.0.1:6080/vnc.html" -UseBasicParsing -TimeoutSec 5
-              Write-Host "SUCCESS: Local HTTP Status Code $($response.StatusCode)"
-          } catch {
-              Write-Host "ERROR: Failed to connect to local 6080!"
-              Write-Host "--- websockify STDOUT ---"
-              Get-Content web_out.log -ErrorAction SilentlyContinue
-              Write-Host "--- websockify STDERR ---"
-              Get-Content web_err.log -ErrorAction SilentlyContinue
+          if ($isReady) {
+              Write-Host "SUCCESS: websockify is running."
+          } else {
+              Write-Host "ERROR: websockify failed."
               exit 1
           }
         shell: powershell
 
-      - name: Start Cloudflare Tunnel
+      # 【核心修改】用 bore 替换 Cloudflare 穿透网页
+      - name: Start Public Tunnel (bore)
         run: |
-          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
+          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.5.0/bore-v0.5.0-x86_64-pc-windows-msvc.zip" -OutFile "bore.zip"
+          Expand-Archive -Path "bore.zip" -DestinationPath "."
           
-          Write-Host "Starting Cloudflare Tunnel..."
-          $proc = Start-Process -FilePath ".\cloudflared.exe" -ArgumentList "tunnel --url http://127.0.0.1:6080" -RedirectStandardError "cf.log" -PassThru -NoNewWindow
+          Write-Host "Starting bore tunnel for HTTP..."
+          $success = $false
+          $attempts = 0
           
-          Write-Host "Waiting for Cloudflare to assign a URL..."
-          $url = ""
-          for ($i=0; $i -lt 30; $i++) {
-              Start-Sleep -Seconds 1
-              if (Test-Path "cf.log") {
-                  $content = Get-Content "cf.log" -Raw
-                  if ($content -match "https://[a-zA-Z0-9-]+\.trycloudflare\.com") {
-                      $url = $matches[0]
-                      break
+          while (-not $success -and $attempts -lt 10) {
+              $attempts++
+              $proc = Start-Process -FilePath ".\bore.exe" -ArgumentList "local 6080 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
+              Start-Sleep -Seconds 5
+              
+              if (Test-Path "bore.log") {
+                  $log = Get-Content "bore.log" -Raw
+                  if ($log -match "listening at bore\.pub:(\d+)") {
+                      $port = $matches[1]
+                      $success = $true
+                      Write-Host "=================================================="
+                      Write-Host "YOUR WEB DESKTOP URL IS:"
+                      Write-Host "http://bore.pub:$port/vnc.html"
+                      Write-Host "=================================================="
+                  } else {
+                      if ($proc -and !$proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+                      Start-Sleep -Seconds 2
                   }
               }
           }
           
-          if ($url -ne "") {
-              Write-Host "=================================================="
-              Write-Host "YOUR WEB DESKTOP URL IS:"
-              Write-Host "$url/vnc.html"
-              Write-Host "=================================================="
-          } else {
-              Write-Host "TIMEOUT. HERE IS THE LOG:"
-              Get-Content "cf.log"
+          if (-not $success) {
+              Write-Host "Failed to connect to bore.pub. Please Re-run."
+              exit 1
           }
           
           Start-Sleep -Seconds 21600
