@@ -31,20 +31,19 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      # 【核心修复】用 Job 后台运行，并打印报错
+      # 把日志输出到文件，避免 PowerShell 拦截报错
       - name: Start websockify
         run: |
-          $job = Start-Job -ScriptBlock {
-              Set-Location $using:PWD
-              python -m websockify --web ./noVNC-master/ 6080 127.0.0.1:5900
-          }
-          Write-Host "Waiting for websockify to start..."
-          Start-Sleep -Seconds 6
+          $args = "-m", "websockify", "--web", "./noVNC-master/", "6080", "127.0.0.1:5900"
+          $proc = Start-Process -FilePath "python" -ArgumentList $args -RedirectStandardOutput "web_out.log" -RedirectStandardError "web_err.log" -PassThru -NoNewWindow
           
-          Write-Host "=================================================="
-          Write-Host "WEBOCKIFY LOG:"
-          Receive-Job $job -Keep
-          Write-Host "=================================================="
+          Write-Host "Waiting for websockify to start..."
+          Start-Sleep -Seconds 5
+          
+          Write-Host "--- websockify STDOUT ---"
+          Get-Content web_out.log -ErrorAction SilentlyContinue
+          Write-Host "--- websockify STDERR ---"
+          Get-Content web_err.log -ErrorAction SilentlyContinue
           
           Write-Host "Testing port 6080..."
           $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
