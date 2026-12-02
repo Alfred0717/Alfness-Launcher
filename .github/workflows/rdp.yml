@@ -1,4 +1,4 @@
-name: Windows RDP (Public Free - Auto Retry)
+name: Windows RDP (Tailscale)
 
 on:
   workflow_dispatch:
@@ -14,56 +14,28 @@ jobs:
 
       - name: Enable RDP and Set Password
         run: |
-          # 开启远程桌面和防火墙
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          # 设置固定密码
           net user runneradmin "P@ssw0rd1234!"
         shell: powershell
 
-      - name: Start Public Tunnel (bore with Auto-Retry)
+      - name: Install and Connect Tailscale
         run: |
-          # 下载 bore (秒下载)
-          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.5.0/bore-v0.5.0-x86_64-pc-windows-msvc.zip" -OutFile "bore.zip"
-          Expand-Archive -Path "bore.zip" -DestinationPath "."
+          # 下载并安装 Tailscale
+          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
+          Start-Process -FilePath ".\tailscale-setup.exe" -ArgumentList "/quiet" -Wait
           
-          Write-Host "Starting public tunnel, waiting for a valid connection..."
+          # 启动并加入你的虚拟网络
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey ${{ secrets.TS_AUTHKEY }} --hostname "GitHub-RDP"
           
-          $success = $false
-          $attempts = 0
+          # 获取分配的局域网 IP
+          $ip = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
           
-          # 最多尝试 10 次
-          while (-not $success -and $attempts -lt 10) {
-              $attempts++
-              Write-Host "Attempt $attempts to connect to bore.pub..."
-              
-              $proc = Start-Process -FilePath ".\bore.exe" -ArgumentList "local 3389 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
-              
-              # 等待 5 秒看是否拿到端口
-              Start-Sleep -Seconds 5
-              $log = Get-Content "bore.log" -Raw
-              
-              if ($log -match "listening at") {
-                  $success = $true
-                  Write-Host "=================================================="
-                  Write-Host "YOUR RDP ADDRESS IS:"
-                  Write-Host $log
-                  Write-Host "=================================================="
-              } else {
-                  Write-Host "Failed to connect (Timeout). Retrying in 2 seconds..."
-                  # 安全地杀掉卡住的进程，防止报错
-                  if ($proc -and !$proc.HasExited) {
-                      Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-                  }
-                  Start-Sleep -Seconds 2
-              }
-          }
+          Write-Host "=================================================="
+          Write-Host "YOUR TAILSCALE IP IS:"
+          Write-Host $ip
+          Write-Host "=================================================="
           
-          if (-not $success) {
-              Write-Host "Failed after 10 attempts. Please Re-run the job to get a new machine."
-              exit 1
-          }
-          
-          # 成功后，保持挂机 6 小时
+          # 挂机 6 小时
           Start-Sleep -Seconds 21600
         shell: powershell
