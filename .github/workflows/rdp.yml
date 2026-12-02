@@ -12,51 +12,40 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 1. 安装 TightVNC 并确保服务启动
       - name: Install TightVNC
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
-          # 强制启动 VNC 服务
           Start-Service tvnserver -ErrorAction SilentlyContinue
         shell: powershell
 
-      # 2. 安装 Python 和 websockify，下载 noVNC 网页端
       - name: Setup noVNC
         run: |
           python -m pip install --upgrade pip
           python -m pip install websockify
-          
           Invoke-WebRequest -Uri "https://github.com/novnc/noVNC/archive/refs/heads/master.zip" -OutFile "novnc.zip"
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      # 3. 启动 websockify 转换服务
       - name: Start websockify
         run: |
           Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 6080 127.0.0.1:5900" -NoNewWindow
           Start-Sleep -Seconds 3
         shell: powershell
 
-      # 4. 使用 Cloudflare Tunnel 打洞并直接打印网址
       - name: Start Cloudflare Tunnel
         run: |
           Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
           
-          Write-Host "正在建立公网网页隧道，请等待 10 秒..."
+          Write-Host "Starting Cloudflare Tunnel..."
           $proc = Start-Process -FilePath ".\cloudflared.exe" -ArgumentList "tunnel --url http://127.0.0.1:6080" -RedirectStandardError "cf.log" -PassThru -NoNewWindow
-          
           Start-Sleep -Seconds 10
           
           Write-Host "=================================================="
-          Write-Host "👇 请在下面的日志中，寻找类似 https://xxxx.trycloudflare.com 的链接"
-          Write-Host "找到后，在链接后面加上 /vnc.html 即可访问！"
+          Write-Host "PLEASE LOOK FOR THE 'trycloudflare.com' LINK BELOW:"
+          Write-Host "=================================================="
+          Get-Content "cf.log" | Select-String "trycloudflare.com"
           Write-Host "=================================================="
           
-          # 直接打印包含 https:// 的日志行
-          Get-Content "cf.log" | Select-String "https://"
-          
-          Write-Host "=================================================="
-          
-          # 保持挂机 6 小时
+          # Keep alive for 6 hours
           Start-Sleep -Seconds 21600
         shell: powershell
