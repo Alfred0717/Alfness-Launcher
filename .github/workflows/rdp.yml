@@ -1,4 +1,4 @@
-name: Windows RDP (Ngrok Stable)
+name: Windows RDP (tmate Tunnel)
 
 on:
   workflow_dispatch:
@@ -19,28 +19,28 @@ jobs:
           net user runneradmin "P@ssw0rd1234!"
         shell: powershell
 
-      - name: Start Ngrok Tunnel
+      - name: Start tmate Tunnel
         run: |
-          # 下载 ngrok
-          Invoke-WebRequest -Uri "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip" -OutFile "ngrok.zip"
-          Expand-Archive -Path "ngrok.zip" -DestinationPath "."
+          # 使用 Chocolatey 极速安装 tmate
+          choco install tmate -y --no-progress
           
-          # 验证 Token 并开启 TCP 3389 隧道
-          .\ngrok.exe config add-authtoken ${{ secrets.NGROK_TOKEN }}
+          Write-Host "Starting tmate tunnel, please wait..."
           
-          Write-Host "Starting ngrok tunnel, please wait 5 seconds..."
-          $proc = Start-Process -FilePath ".\ngrok.exe" -ArgumentList "tcp 3389" -RedirectStandardOutput "ngrok.log" -PassThru -NoNewWindow
+          # 启动 tmate
+          tmate -S tmate.sock new-session -d
+          tmate -S tmate.sock wait tmate-ready
           
-          Start-Sleep -Seconds 8
-          
-          # 从 API 获取转发地址
-          $tunnels = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels"
-          $address = $tunnels.tunnels[0].public_url -replace "tcp://", ""
+          # 获取 SSH 地址
+          $ssh = tmate -S tmate.sock display -p '#{tmate_ssh}'
           
           Write-Host "=================================================="
-          Write-Host "YOUR RDP ADDRESS IS:"
-          Write-Host $address
+          Write-Host "YOUR TMATE SSH ADDRESS IS:"
+          Write-Host $ssh
+          Write-Host "=================================================="
+          Write-Host "RUN THIS LOCALLY TO CONNECT:"
+          Write-Host "ssh -L 33389:127.0.0.1:3389 $ssh"
           Write-Host "=================================================="
           
-          Start-Sleep -Seconds 21600
+          # 保持连接
+          tmate -S tmate.sock wait tmate-exit
         shell: powershell
