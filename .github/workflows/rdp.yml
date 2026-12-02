@@ -12,20 +12,17 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 1. 安装 Python 环境（解决 502 的核心）
       - name: Setup Python
         uses: actions/setup-python@v4
         with:
           python-version: '3.10'
 
-      # 2. 安装 TightVNC
       - name: Install TightVNC
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
           Start-Service tvnserver -ErrorAction SilentlyContinue
         shell: powershell
 
-      # 3. 安装 websockify 和 noVNC
       - name: Setup noVNC
         run: |
           python -m pip install --upgrade pip
@@ -34,17 +31,31 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      # 4. 启动 websockify 并检查端口
+      # 【核心修复】用 Job 后台运行，并打印报错
       - name: Start websockify
         run: |
-          Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 6080 127.0.0.1:5900" -RedirectStandardOutput "websockify.log" -RedirectStandardError "websockify_err.log" -NoNewWindow
-          Start-Sleep -Seconds 5
+          $job = Start-Job -ScriptBlock {
+              Set-Location $using:PWD
+              python -m websockify --web ./noVNC-master/ 6080 127.0.0.1:5900
+          }
+          Write-Host "Waiting for websockify to start..."
+          Start-Sleep -Seconds 6
           
-          Write-Host "Checking if port 6080 is working..."
-          Test-NetConnection -ComputerName localhost -Port 6080
+          Write-Host "=================================================="
+          Write-Host "WEBOCKIFY LOG:"
+          Receive-Job $job -Keep
+          Write-Host "=================================================="
+          
+          Write-Host "Testing port 6080..."
+          $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
+          if ($test.TcpTestSucceeded) {
+              Write-Host "SUCCESS: Port 6080 is OPEN!"
+          } else {
+              Write-Host "ERROR: Port 6080 is CLOSED! websockify failed."
+              exit 1
+          }
         shell: powershell
 
-      # 5. 启动 Cloudflare 隧道
       - name: Start Cloudflare Tunnel
         run: |
           Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
