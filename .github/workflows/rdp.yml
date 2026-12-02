@@ -1,4 +1,4 @@
-name: Windows RDP (Public Free - Auto Retry)
+name: Windows RDP (Public Free - Auto Retry Fixed)
 
 on:
   workflow_dispatch:
@@ -19,7 +19,7 @@ jobs:
           net user runneradmin "P@ssw0rd1234!"
         shell: powershell
 
-      - name: Start Public Tunnel (bore with Auto-Retry)
+      - name: Start Public Tunnel (bore with Auto-Retry Fixed)
         run: |
           Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.5.0/bore-v0.5.0-x86_64-pc-windows-msvc.zip" -OutFile "bore.zip"
           Expand-Archive -Path "bore.zip" -DestinationPath "."
@@ -27,8 +27,12 @@ jobs:
           Write-Host "Starting public tunnel, waiting for a valid connection..."
           
           $success = $false
-          while (-not $success) {
-              # 启动 bore
+          $attempts = 0
+          
+          while (-not $success -and $attempts -lt 10) {
+              $attempts++
+              Write-Host "Attempt $attempts to connect to bore.pub..."
+              
               $proc = Start-Process -FilePath ".\bore.exe" -ArgumentList "local 3389 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
               
               # 等待 5 秒看是否拿到端口
@@ -42,11 +46,18 @@ jobs:
                   Write-Host $log
                   Write-Host "=================================================="
               } else {
-                  Write-Host "Failed to connect to bore.pub (Timeout). Retrying in 3 seconds..."
-                  # 杀掉卡住的进程，重新尝试
-                  Stop-Process -Id $proc.Id -Force
-                  Start-Sleep -Seconds 3
+                  Write-Host "Failed to connect (Timeout). Retrying in 2 seconds..."
+                  # 加上 -ErrorAction SilentlyContinue 防止进程已退出时报错
+                  if ($proc -and !$proc.HasExited) {
+                      Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                  }
+                  Start-Sleep -Seconds 2
               }
+          }
+          
+          if (-not $success) {
+              Write-Host "Failed after 10 attempts. Please Re-run the job to get a new machine."
+              exit 1
           }
           
           # 成功后，保持挂机 6 小时
