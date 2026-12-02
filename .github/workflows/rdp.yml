@@ -1,4 +1,4 @@
-name: Windows RDP (tmate Tunnel)
+name: Windows RDP (Public Free - Auto Retry)
 
 on:
   workflow_dispatch:
@@ -19,28 +19,36 @@ jobs:
           net user runneradmin "P@ssw0rd1234!"
         shell: powershell
 
-      - name: Start tmate Tunnel
+      - name: Start Public Tunnel (bore with Auto-Retry)
         run: |
-          # 使用 Chocolatey 极速安装 tmate
-          choco install tmate -y --no-progress
+          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.5.0/bore-v0.5.0-x86_64-pc-windows-msvc.zip" -OutFile "bore.zip"
+          Expand-Archive -Path "bore.zip" -DestinationPath "."
           
-          Write-Host "Starting tmate tunnel, please wait..."
+          Write-Host "Starting public tunnel, waiting for a valid connection..."
           
-          # 启动 tmate
-          tmate -S tmate.sock new-session -d
-          tmate -S tmate.sock wait tmate-ready
+          $success = $false
+          while (-not $success) {
+              # 启动 bore
+              $proc = Start-Process -FilePath ".\bore.exe" -ArgumentList "local 3389 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
+              
+              # 等待 5 秒看是否拿到端口
+              Start-Sleep -Seconds 5
+              $log = Get-Content "bore.log" -Raw
+              
+              if ($log -match "listening at") {
+                  $success = $true
+                  Write-Host "=================================================="
+                  Write-Host "YOUR RDP ADDRESS IS:"
+                  Write-Host $log
+                  Write-Host "=================================================="
+              } else {
+                  Write-Host "Failed to connect to bore.pub (Timeout). Retrying in 3 seconds..."
+                  # 杀掉卡住的进程，重新尝试
+                  Stop-Process -Id $proc.Id -Force
+                  Start-Sleep -Seconds 3
+              }
+          }
           
-          # 获取 SSH 地址
-          $ssh = tmate -S tmate.sock display -p '#{tmate_ssh}'
-          
-          Write-Host "=================================================="
-          Write-Host "YOUR TMATE SSH ADDRESS IS:"
-          Write-Host $ssh
-          Write-Host "=================================================="
-          Write-Host "RUN THIS LOCALLY TO CONNECT:"
-          Write-Host "ssh -L 33389:127.0.0.1:3389 $ssh"
-          Write-Host "=================================================="
-          
-          # 保持连接
-          tmate -S tmate.sock wait tmate-exit
+          # 成功后，保持挂机 6 小时
+          Start-Sleep -Seconds 21600
         shell: powershell
