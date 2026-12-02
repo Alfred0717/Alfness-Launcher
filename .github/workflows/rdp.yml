@@ -1,73 +1,45 @@
-name: Windows Web Desktop (Serveo Tunnel)
+name: Windows RDP (Public Free - With Password)
 
 on:
   workflow_dispatch:
 
 jobs:
-  windows_web_debug:
+  windows_debug:
     runs-on: windows-latest
     timeout-minutes: 360
 
     steps:
+      # 如果需要同步代码，保留这一步；如果不需要，可以把这两行删掉
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.10'
-
-      - name: Install TightVNC
+      - name: Enable RDP and Set Password
         run: |
-          choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
-          Start-Service tvnserver -ErrorAction SilentlyContinue
-          Set-Service tvnserver -StartupType Automatic
-        shell: powershell
-
-      - name: Setup noVNC
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install websockify
-          Invoke-WebRequest -Uri "https://github.com/novnc/noVNC/archive/refs/heads/master.zip" -OutFile "novnc.zip"
-          Expand-Archive -Path "novnc.zip" -DestinationPath "."
-        shell: powershell
-
-      - name: Start websockify
-        run: |
-          Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -NoNewWindow
-          Start-Sleep -Seconds 3
-        shell: powershell
-
-      - name: Start Serveo Tunnel
-        run: |
-          Write-Host "Starting Serveo Tunnel..."
-          # Serveo 使用 443 端口，伪装成 HTTPS 流量，不容易被墙
-          $proc = Start-Process -FilePath "ssh" -ArgumentList "-R 80:localhost:6080 -p 443 -o StrictHostKeyChecking=no serveo.net" -RedirectStandardOutput "serveo.log" -RedirectStandardError "serveo_err.log" -PassThru -NoNewWindow
+          # 开启远程桌面和防火墙
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
           
-          Write-Host "Waiting for URL..."
-          $url = ""
-          for ($i=0; $i -lt 20; $i++) {
-              Start-Sleep -Seconds 2
-              $content = ""
-              if (Test-Path "serveo.log") { $content += Get-Content "serveo.log" -Raw }
-              if (Test-Path "serveo_err.log") { $content += Get-Content "serveo_err.log" -Raw }
-              
-              if ($content -match "https://[a-zA-Z0-9-]+\.serveo\.net") {
-                  $url = $matches[0]
-                  break
-              }
-          }
+          # 设置固定的密码为 P@ssw0rd1234!
+          net user runneradmin "P@ssw0rd1234!"
+        shell: powershell
+
+      - name: Start Public Tunnel (bore)
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.5.0/bore-v0.5.0-x86_64-pc-windows-msvc.zip" -OutFile "bore.zip"
+          Expand-Archive -Path "bore.zip" -DestinationPath "."
           
-          if ($url -ne "") {
-              Write-Host "=================================================="
-              Write-Host "YOUR WEB DESKTOP URL IS:"
-              Write-Host "$url/vnc.html"
-              Write-Host "=================================================="
-          } else {
-              Write-Host "TIMEOUT. LOG:"
-              if (Test-Path "serveo.log") { Get-Content "serveo.log" }
-              if (Test-Path "serveo_err.log") { Get-Content "serveo_err.log" }
-              exit 1
-          }
+          Write-Host "Starting public tunnel, please wait 5 seconds..."
+          
+          $proc = Start-Process -FilePath ".\bore.exe" -ArgumentList "local 3389 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
+          
+          Start-Sleep -Seconds 5
+          
+          $log = Get-Content "bore.log" -Raw
+          Write-Host "=================================================="
+          Write-Host "YOUR RDP ADDRESS:"
+          Write-Host $log
+          Write-Host "=================================================="
+          
+          # 挂机 6 小时
           Start-Sleep -Seconds 21600
         shell: powershell
