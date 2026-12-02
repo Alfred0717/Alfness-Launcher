@@ -1,4 +1,4 @@
-name: Windows RDP (Tailscale)
+name: Windows RDP (Tailscale Stable)
 
 on:
   workflow_dispatch:
@@ -12,23 +12,32 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Enable RDP and Set Password
+      - name: Enable RDP, Set Password, and Fix Protocol
         run: |
+          # 1. 开启远程桌面和防火墙
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          
+          # 2. 设置密码
           net user runneradmin "P@ssw0rd1234!"
+          
+          # 3. 【核心修复】关闭 NLA (网络级别身份验证)，解决协议错误
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
+          
+          # 4. 【核心修复】降低安全层，允许客户端协商
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0
         shell: powershell
 
       - name: Install and Connect Tailscale
         run: |
-          # 下载并安装 Tailscale
+          # 下载并静默安装 Tailscale
           Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
           Start-Process -FilePath ".\tailscale-setup.exe" -ArgumentList "/quiet" -Wait
           
-          # 启动并加入你的虚拟网络
+          # 启动并加入网络 (这里读取你设置的 Secret)
           & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey ${{ secrets.TS_AUTHKEY }} --hostname "GitHub-RDP"
           
-          # 获取分配的局域网 IP
+          # 获取分配的 100.x.y.z 局域网 IP
           $ip = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
           
           Write-Host "=================================================="
@@ -36,6 +45,5 @@ jobs:
           Write-Host $ip
           Write-Host "=================================================="
           
-          # 挂机 6 小时
           Start-Sleep -Seconds 21600
         shell: powershell
