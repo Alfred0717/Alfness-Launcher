@@ -31,17 +31,25 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
+      # 强制监听 0.0.0.0，并直接读取网页源代码测试
       - name: Start websockify
         run: |
-          $args = "-m", "websockify", "--web", "./noVNC-master/", "6080", "127.0.0.1:5900"
+          $args = "-m", "websockify", "--web", "./noVNC-master/", "0.0.0.0:6080", "127.0.0.1:5900"
           $proc = Start-Process -FilePath "python" -ArgumentList $args -RedirectStandardOutput "web_out.log" -RedirectStandardError "web_err.log" -PassThru -NoNewWindow
-          Start-Sleep -Seconds 3
           
-          $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
-          if ($test.TcpTestSucceeded) {
-              Write-Host "SUCCESS: Port 6080 is OPEN!"
-          } else {
-              Write-Host "ERROR: Port 6080 is CLOSED!"
+          Write-Host "Waiting for websockify to start..."
+          Start-Sleep -Seconds 4
+          
+          Write-Host "--- Testing local 6080 port ---"
+          try {
+              $response = Invoke-WebRequest -Uri "http://127.0.0.1:6080/vnc.html" -UseBasicParsing -TimeoutSec 5
+              Write-Host "SUCCESS: Local HTTP Status Code $($response.StatusCode)"
+          } catch {
+              Write-Host "ERROR: Failed to connect to local 6080!"
+              Write-Host "--- websockify STDOUT ---"
+              Get-Content web_out.log -ErrorAction SilentlyContinue
+              Write-Host "--- websockify STDERR ---"
+              Get-Content web_err.log -ErrorAction SilentlyContinue
               exit 1
           }
         shell: powershell
@@ -50,11 +58,11 @@ jobs:
         run: |
           Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
           
+          Write-Host "Starting Cloudflare Tunnel..."
           $proc = Start-Process -FilePath ".\cloudflared.exe" -ArgumentList "tunnel --url http://127.0.0.1:6080" -RedirectStandardError "cf.log" -PassThru -NoNewWindow
           
           Write-Host "Waiting for Cloudflare to assign a URL..."
           $url = ""
-          # 循环检查日志，最多等 30 秒
           for ($i=0; $i -lt 30; $i++) {
               Start-Sleep -Seconds 1
               if (Test-Path "cf.log") {
@@ -72,10 +80,8 @@ jobs:
               Write-Host "$url/vnc.html"
               Write-Host "=================================================="
           } else {
-              Write-Host "=================================================="
-              Write-Host "TIMEOUT. HERE IS THE CLOUDFLARE LOG:"
+              Write-Host "TIMEOUT. HERE IS THE LOG:"
               Get-Content "cf.log"
-              Write-Host "=================================================="
           }
           
           Start-Sleep -Seconds 21600
