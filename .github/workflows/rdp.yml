@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Pinggy Tunnel)
+name: Windows Web Desktop (Pinggy Tunnel Fixed)
 
 on:
   workflow_dispatch:
@@ -36,7 +36,6 @@ jobs:
         run: |
           $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c python -m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900 > web.log 2>&1" -PassThru -NoNewWindow
           Start-Sleep -Seconds 5
-          
           $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
           if ($test.TcpTestSucceeded) {
               Write-Host "SUCCESS: websockify is running."
@@ -46,13 +45,12 @@ jobs:
           }
         shell: powershell
 
-      # 核心：使用 Pinggy (443端口 SSH 隧道，无视任何网络封锁)
       - name: Start Pinggy Tunnel
         run: |
-          Write-Host "Starting Pinggy HTTP tunnel on port 443..."
+          Write-Host "Starting Pinggy HTTP tunnel with PTY (-tt)..."
           
-          # 使用 Windows 自带的 SSH 连接 Pinggy
-          $proc = Start-Process -FilePath "ssh" -ArgumentList "-p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R0:127.0.0.1:6080 a.pinggy.io" -RedirectStandardOutput "pinggy_out.log" -RedirectStandardError "pinggy_err.log" -PassThru -NoNewWindow
+          # 【核心修复】加上 -tt 强制分配伪终端，放宽正则提取
+          $proc = Start-Process -FilePath "ssh" -ArgumentList "-tt -p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R0:127.0.0.1:6080 a.pinggy.io" -RedirectStandardOutput "pinggy_out.log" -RedirectStandardError "pinggy_err.log" -PassThru -NoNewWindow
           
           Write-Host "Waiting for URL..."
           $url = ""
@@ -62,8 +60,8 @@ jobs:
               if (Test-Path "pinggy_out.log") { $content += Get-Content "pinggy_out.log" -Raw }
               if (Test-Path "pinggy_err.log") { $content += Get-Content "pinggy_err.log" -Raw }
               
-              # 提取 https 域名
-              if ($content -match "https://[a-zA-Z0-9-]+\.(?:a\.)?free\.pinggy\.link") {
+              # 放宽正则，匹配所有 pinggy 域名的 https 链接
+              if ($content -match "https://[a-zA-Z0-9-]+\.pinggy\.[a-z]+") {
                   $url = $matches[0]
                   break
               }
