@@ -1,10 +1,10 @@
-name: Windows RDP (Tailscale Stable)
+name: Windows Web Desktop (noVNC)
 
 on:
   workflow_dispatch:
 
 jobs:
-  windows_debug:
+  windows_web_debug:
     runs-on: windows-latest
     timeout-minutes: 360
 
@@ -12,38 +12,51 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Enable RDP, Set Password, and Fix Protocol
+      # 1. 安装轻量级 VNC 服务端 (TightVNC) 并设置密码为 password
+      - name: Install TightVNC
         run: |
-          # 1. 开启远程桌面和防火墙
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          
-          # 2. 设置密码
-          net user runneradmin "P@ssw0rd1234!"
-          
-          # 3. 【核心修复】关闭 NLA (网络级别身份验证)，解决协议错误
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
-          
-          # 4. 【核心修复】降低安全层，允许客户端协商
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0
+          choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
         shell: powershell
 
-      - name: Install and Connect Tailscale
+      # 2. 安装 Python 和 websockify，下载 noVNC 网页端
+      - name: Setup noVNC
         run: |
-          # 下载并静默安装 Tailscale
-          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
-          Start-Process -FilePath ".\tailscale-setup.exe" -ArgumentList "/quiet" -Wait
+          python -m pip install --upgrade pip
+          python -m pip install websockify
           
-          # 启动并加入网络 (这里读取你设置的 Secret)
-          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey ${{ secrets.TS_AUTHKEY }} --hostname "GitHub-RDP"
+          Invoke-WebRequest -Uri "https://github.com/novnc/noVNC/archive/refs/heads/master.zip" -OutFile "novnc.zip"
+          Expand-Archive -Path "novnc.zip" -DestinationPath "."
+        shell: powershell
+
+      # 3. 启动 websockify 转换服务
+      - name: Start websockify
+        run: |
+          # 在后台启动，将本地的 5900(VNC) 转换为网页的 6080(HTTP)
+          Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 6080 127.0.0.1:5900" -NoNewWindow
+          Start-Sleep -Seconds 3
+        shell: powershell
+
+      # 4. 使用 Cloudflare Tunnel 打洞生成公网 HTTPS 网页
+      - name: Start Cloudflare Tunnel
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
           
-          # 获取分配的 100.x.y.z 局域网 IP
-          $ip = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          Write-Host "正在建立公网网页隧道..."
+          $proc = Start-Process -FilePath ".\cloudflared.exe" -ArgumentList "tunnel --url http://127.0.0.1:6080" -RedirectStandardError "cf.log" -PassThru -NoNewWindow
           
-          Write-Host "=================================================="
-          Write-Host "YOUR TAILSCALE IP IS:"
-          Write-Host $ip
-          Write-Host "=================================================="
+          Start-Sleep -Seconds 8
           
+          $log = Get-Content "cf.log" -Raw
+          if ($log -match "(https://[a-z0-9-]+\.trycloudflare\.com)") {
+              $url = $matches[1]
+              Write-Host "=================================================="
+              Write-Host "👉 你的网页版 Windows 桌面地址："
+              Write-Host "$url/vnc.html"
+              Write-Host "=================================================="
+          } else {
+              Write-Host "获取地址失败，请检查日志。"
+          }
+          
+          # 保持挂机 6 小时
           Start-Sleep -Seconds 21600
         shell: powershell
