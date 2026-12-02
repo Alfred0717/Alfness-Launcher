@@ -1,10 +1,10 @@
-name: Windows RDP (Tailscale Stable)
+name: Windows Web Desktop (Serveo Tunnel)
 
 on:
   workflow_dispatch:
 
 jobs:
-  windows_debug:
+  windows_web_debug:
     runs-on: windows-latest
     timeout-minutes: 360
 
@@ -12,38 +12,62 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Enable RDP, Set Password, and Fix Protocol
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Install TightVNC
         run: |
-          # 1. 开启远程桌面和防火墙
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          
-          # 2. 设置密码
-          net user runneradmin "P@ssw0rd1234!"
-          
-          # 3. 【核心修复】关闭 NLA (网络级别身份验证)，解决协议错误
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
-          
-          # 4. 【核心修复】降低安全层，允许客户端协商
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0
+          choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
+          Start-Service tvnserver -ErrorAction SilentlyContinue
+          Set-Service tvnserver -StartupType Automatic
         shell: powershell
 
-      - name: Install and Connect Tailscale
+      - name: Setup noVNC
         run: |
-          # 下载并静默安装 Tailscale
-          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
-          Start-Process -FilePath ".\tailscale-setup.exe" -ArgumentList "/quiet" -Wait
+          python -m pip install --upgrade pip
+          python -m pip install websockify
+          Invoke-WebRequest -Uri "https://github.com/novnc/noVNC/archive/refs/heads/master.zip" -OutFile "novnc.zip"
+          Expand-Archive -Path "novnc.zip" -DestinationPath "."
+        shell: powershell
+
+      - name: Start websockify
+        run: |
+          Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -NoNewWindow
+          Start-Sleep -Seconds 3
+        shell: powershell
+
+      - name: Start Serveo Tunnel
+        run: |
+          Write-Host "Starting Serveo Tunnel..."
+          # Serveo 使用 443 端口，伪装成 HTTPS 流量，不容易被墙
+          $proc = Start-Process -FilePath "ssh" -ArgumentList "-R 80:localhost:6080 -p 443 -o StrictHostKeyChecking=no serveo.net" -RedirectStandardOutput "serveo.log" -RedirectStandardError "serveo_err.log" -PassThru -NoNewWindow
           
-          # 启动并加入网络 (这里读取你设置的 Secret)
-          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey ${{ secrets.TS_AUTHKEY }} --hostname "GitHub-RDP"
+          Write-Host "Waiting for URL..."
+          $url = ""
+          for ($i=0; $i -lt 20; $i++) {
+              Start-Sleep -Seconds 2
+              $content = ""
+              if (Test-Path "serveo.log") { $content += Get-Content "serveo.log" -Raw }
+              if (Test-Path "serveo_err.log") { $content += Get-Content "serveo_err.log" -Raw }
+              
+              if ($content -match "https://[a-zA-Z0-9-]+\.serveo\.net") {
+                  $url = $matches[0]
+                  break
+              }
+          }
           
-          # 获取分配的 100.x.y.z 局域网 IP
-          $ip = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
-          
-          Write-Host "=================================================="
-          Write-Host "YOUR TAILSCALE IP IS:"
-          Write-Host $ip
-          Write-Host "=================================================="
-          
+          if ($url -ne "") {
+              Write-Host "=================================================="
+              Write-Host "YOUR WEB DESKTOP URL IS:"
+              Write-Host "$url/vnc.html"
+              Write-Host "=================================================="
+          } else {
+              Write-Host "TIMEOUT. LOG:"
+              if (Test-Path "serveo.log") { Get-Content "serveo.log" }
+              if (Test-Path "serveo_err.log") { Get-Content "serveo_err.log" }
+              exit 1
+          }
           Start-Sleep -Seconds 21600
         shell: powershell
