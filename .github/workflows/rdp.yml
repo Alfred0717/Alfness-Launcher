@@ -1,4 +1,4 @@
-name: Windows RDP (Public Free - Auto Retry Fixed)
+name: Windows RDP (Cargo Bore)
 
 on:
   workflow_dispatch:
@@ -19,47 +19,35 @@ jobs:
           net user runneradmin "P@ssw0rd1234!"
         shell: powershell
 
-      - name: Start Public Tunnel (bore with Auto-Retry Fixed)
+      # 1. 安装 Rust
+      - name: Install Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+
+      # 2. 编译并安装 bore-cli (这步会花费较长时间)
+      - name: Install bore via Cargo
+        run: cargo install bore-cli
+        shell: powershell
+
+      # 3. 启动 bore
+      - name: Start Public Tunnel
         run: |
-          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.5.0/bore-v0.5.0-x86_64-pc-windows-msvc.zip" -OutFile "bore.zip"
-          Expand-Archive -Path "bore.zip" -DestinationPath "."
+          Write-Host "Starting public tunnel..."
           
-          Write-Host "Starting public tunnel, waiting for a valid connection..."
+          # cargo 安装的 bore 默认在 ~/.cargo/bin 下
+          $borePath = "$env:USERPROFILE\.cargo\bin\bore.exe"
           
-          $success = $false
-          $attempts = 0
+          $proc = Start-Process -FilePath $borePath -ArgumentList "local 3389 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
           
-          while (-not $success -and $attempts -lt 10) {
-              $attempts++
-              Write-Host "Attempt $attempts to connect to bore.pub..."
-              
-              $proc = Start-Process -FilePath ".\bore.exe" -ArgumentList "local 3389 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
-              
-              # 等待 5 秒看是否拿到端口
-              Start-Sleep -Seconds 5
-              $log = Get-Content "bore.log" -Raw
-              
-              if ($log -match "listening at") {
-                  $success = $true
-                  Write-Host "=================================================="
-                  Write-Host "YOUR RDP ADDRESS IS:"
-                  Write-Host $log
-                  Write-Host "=================================================="
-              } else {
-                  Write-Host "Failed to connect (Timeout). Retrying in 2 seconds..."
-                  # 加上 -ErrorAction SilentlyContinue 防止进程已退出时报错
-                  if ($proc -and !$proc.HasExited) {
-                      Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-                  }
-                  Start-Sleep -Seconds 2
-              }
-          }
+          Start-Sleep -Seconds 5
           
-          if (-not $success) {
-              Write-Host "Failed after 10 attempts. Please Re-run the job to get a new machine."
-              exit 1
-          }
+          $log = Get-Content "bore.log" -Raw
+          Write-Host "=================================================="
+          Write-Host "YOUR RDP ADDRESS:"
+          Write-Host $log
+          Write-Host "=================================================="
           
-          # 成功后，保持挂机 6 小时
           Start-Sleep -Seconds 21600
         shell: powershell
