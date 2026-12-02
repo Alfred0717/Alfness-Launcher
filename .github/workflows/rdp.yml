@@ -1,4 +1,4 @@
-name: Windows Web Desktop (noVNC + bore)
+name: Windows Web Desktop (Pinggy Tunnel)
 
 on:
   workflow_dispatch:
@@ -35,18 +35,10 @@ jobs:
       - name: Start websockify
         run: |
           $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c python -m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900 > web.log 2>&1" -PassThru -NoNewWindow
+          Start-Sleep -Seconds 5
           
-          $isReady = $false
-          for ($i=0; $i -lt 15; $i++) {
-              Start-Sleep -Seconds 2
-              $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
-              if ($test.TcpTestSucceeded) {
-                  $isReady = $true
-                  break
-              }
-          }
-          
-          if ($isReady) {
+          $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
+          if ($test.TcpTestSucceeded) {
               Write-Host "SUCCESS: websockify is running."
           } else {
               Write-Host "ERROR: websockify failed."
@@ -54,39 +46,38 @@ jobs:
           }
         shell: powershell
 
-      # 【核心修改】用 bore 替换 Cloudflare 穿透网页
-      - name: Start Public Tunnel (bore)
+      # 核心：使用 Pinggy (443端口 SSH 隧道，无视任何网络封锁)
+      - name: Start Pinggy Tunnel
         run: |
-          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.5.0/bore-v0.5.0-x86_64-pc-windows-msvc.zip" -OutFile "bore.zip"
-          Expand-Archive -Path "bore.zip" -DestinationPath "."
+          Write-Host "Starting Pinggy HTTP tunnel on port 443..."
           
-          Write-Host "Starting bore tunnel for HTTP..."
-          $success = $false
-          $attempts = 0
+          # 使用 Windows 自带的 SSH 连接 Pinggy
+          $proc = Start-Process -FilePath "ssh" -ArgumentList "-p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R0:127.0.0.1:6080 a.pinggy.io" -RedirectStandardOutput "pinggy_out.log" -RedirectStandardError "pinggy_err.log" -PassThru -NoNewWindow
           
-          while (-not $success -and $attempts -lt 10) {
-              $attempts++
-              $proc = Start-Process -FilePath ".\bore.exe" -ArgumentList "local 6080 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
-              Start-Sleep -Seconds 5
+          Write-Host "Waiting for URL..."
+          $url = ""
+          for ($i=0; $i -lt 20; $i++) {
+              Start-Sleep -Seconds 2
+              $content = ""
+              if (Test-Path "pinggy_out.log") { $content += Get-Content "pinggy_out.log" -Raw }
+              if (Test-Path "pinggy_err.log") { $content += Get-Content "pinggy_err.log" -Raw }
               
-              if (Test-Path "bore.log") {
-                  $log = Get-Content "bore.log" -Raw
-                  if ($log -match "listening at bore\.pub:(\d+)") {
-                      $port = $matches[1]
-                      $success = $true
-                      Write-Host "=================================================="
-                      Write-Host "YOUR WEB DESKTOP URL IS:"
-                      Write-Host "http://bore.pub:$port/vnc.html"
-                      Write-Host "=================================================="
-                  } else {
-                      if ($proc -and !$proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
-                      Start-Sleep -Seconds 2
-                  }
+              # 提取 https 域名
+              if ($content -match "https://[a-zA-Z0-9-]+\.(?:a\.)?free\.pinggy\.link") {
+                  $url = $matches[0]
+                  break
               }
           }
           
-          if (-not $success) {
-              Write-Host "Failed to connect to bore.pub. Please Re-run."
+          if ($url -ne "") {
+              Write-Host "=================================================="
+              Write-Host "YOUR WEB DESKTOP URL IS:"
+              Write-Host "$url/vnc.html"
+              Write-Host "=================================================="
+          } else {
+              Write-Host "TIMEOUT. HERE IS THE SSH LOG:"
+              if (Test-Path "pinggy_out.log") { Get-Content "pinggy_out.log" }
+              if (Test-Path "pinggy_err.log") { Get-Content "pinggy_err.log" }
               exit 1
           }
           
