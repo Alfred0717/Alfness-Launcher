@@ -7,7 +7,7 @@
 
 蓝奏云：https://wwane.lanzoum.com/b01jtloppg 密码:7wb9
 
-Github Release：https://github.com/Alfred0717/Alfness-Launcher/releases/tag/v2.1
+Github Release：https://github.com/Alfred0717/Alfness-Launcher/releases/
 
 网站（推荐）：https://download.alfness.us.ci/
 
