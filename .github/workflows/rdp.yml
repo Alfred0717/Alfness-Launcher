@@ -1,45 +1,73 @@
-name: Windows RDP (Public Free - With Password)
+name: Windows Web Desktop (Tailscale Funnel)
 
 on:
   workflow_dispatch:
 
 jobs:
-  windows_debug:
+  windows_web_debug:
     runs-on: windows-latest
     timeout-minutes: 360
 
     steps:
-      # 如果需要同步代码，保留这一步；如果不需要，可以把这两行删掉
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Enable RDP and Set Password
+      # 安装 Python
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      # 安装 TightVNC
+      - name: Install TightVNC
         run: |
-          # 开启远程桌面和防火墙
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          
-          # 设置固定的密码为 P@ssw0rd1234!
-          net user runneradmin "P@ssw0rd1234!"
+          choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
+          Start-Service tvnserver -ErrorAction SilentlyContinue
+          Set-Service tvnserver -StartupType Automatic
         shell: powershell
 
-      - name: Start Public Tunnel (bore)
+      # 安装 noVNC
+      - name: Setup noVNC
         run: |
-          Invoke-WebRequest -Uri "https://github.com/ekzhang/bore/releases/download/v0.5.0/bore-v0.5.0-x86_64-pc-windows-msvc.zip" -OutFile "bore.zip"
-          Expand-Archive -Path "bore.zip" -DestinationPath "."
+          python -m pip install --upgrade pip
+          python -m pip install websockify
+          Invoke-WebRequest -Uri "https://github.com/novnc/noVNC/archive/refs/heads/master.zip" -OutFile "novnc.zip"
+          Expand-Archive -Path "novnc.zip" -DestinationPath "."
+        shell: powershell
+
+      # 启动本地网页服务
+      - name: Start websockify
+        run: |
+          Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -NoNewWindow
+          Start-Sleep -Seconds 3
+        shell: powershell
+
+      # 安装 Tailscale
+      - name: Install Tailscale
+        run: |
+          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
+          Start-Process -FilePath ".\tailscale-setup.exe" -ArgumentList "/quiet" -Wait
+        shell: powershell
+
+      # 启动 Tailscale Funnel (国内直连公网域名)
+      - name: Start Funnel
+        run: |
+          $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
           
-          Write-Host "Starting public tunnel, please wait 5 seconds..."
+          # 登录并加入你的网络
+          & $ts up --authkey ${{ secrets.TS_AUTHKEY }} --hostname "GH-Web-VNC" --accept-routes
           
-          $proc = Start-Process -FilePath ".\bore.exe" -ArgumentList "local 3389 --to bore.pub" -RedirectStandardOutput "bore.log" -PassThru -NoNewWindow
+          # 获取机器的专属域名 (xxx.tailxxxx.ts.net)
+          $domain = & $ts status --json | ConvertFrom-Json | Select-Object -ExpandProperty Self | Select-Object -ExpandProperty DNSName
+          $domain = $domain.TrimEnd('.')  # 去掉末尾的点
           
-          Start-Sleep -Seconds 5
+          # 【核心】开启 Funnel，将本地 6080 映射到公网 443 端口
+          & $ts funnel --bg 6080 on
           
-          $log = Get-Content "bore.log" -Raw
           Write-Host "=================================================="
-          Write-Host "YOUR RDP ADDRESS:"
-          Write-Host $log
+          Write-Host "YOUR PUBLIC WEB DESKTOP URL IS:"
+          Write-Host "https://$domain/vnc.html"
           Write-Host "=================================================="
           
-          # 挂机 6 小时
           Start-Sleep -Seconds 21600
         shell: powershell
