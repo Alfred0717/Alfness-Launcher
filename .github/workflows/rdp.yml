@@ -1,4 +1,4 @@
-name: Windows Web Desktop (TightVNC Perfect)
+name: Windows Web Desktop (UltraVNC)
 
 on:
   workflow_dispatch:
@@ -17,31 +17,31 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 使用 choco 极速安装 TightVNC
-      - name: Install TightVNC
+      # 1. 极速安装 UltraVNC
+      - name: Install UltraVNC
         run: |
-          choco install tightvnc -y --no-progress
+          choco install ultravnc -y --no-progress
           netsh advfirewall set allprofiles state off | Out-Null
         shell: powershell
 
-      # 2. 用官方命令设置密码，修改回环权限，并彻底重启服务
-      - name: Configure TightVNC
+      # 2. 配置 UltraVNC 密码并重启服务
+      - name: Configure UltraVNC
         run: |
-          $tvn = "$env:ProgramFiles\TightVNC\tvnserver.exe"
+          $uvnc = "$env:ProgramFiles\uvnc bvba\UltraVNC\winvnc.exe"
           
-          # 使用官方工具直接设置密码为 password
-          & $tvn -setpasswd password
+          # 使用官方工具静默设置密码
+          & $uvnc -setpasswd password
           
-          # 强制允许本地回环（网页服务转接 VNC 必须用到）
-          $path64 = 'HKLM:\SOFTWARE\TightVNC\Server'
-          $path32 = 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server'
-          if (Test-Path $path64) { Set-ItemProperty -Path $path64 -Name 'AllowLoopback' -Value 1 -Type DWord }
-          if (Test-Path $path32) { Set-ItemProperty -Path $path32 -Name 'AllowLoopback' -Value 1 -Type DWord }
+          # 强制允许本地回环
+          $path = 'HKLM:\SOFTWARE\ORL\WinVNC3\Default'
+          if (Test-Path $path) {
+              Set-ItemProperty -Path $path -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+          }
           
-          # 强制停止并重新启动服务，让密码和回环配置真正生效！
-          & $tvn -stop
+          # 暴力重启 UltraVNC 服务
+          Stop-Service uvnc_service -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
-          & $tvn -start
+          Start-Service uvnc_service -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
         shell: powershell
 
