@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Tailscale Funnel Ultimate)
+name: Windows Web Desktop (iPad Optimized)
 
 on:
   workflow_dispatch:
@@ -17,8 +17,13 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 安装 VNC 并允许本地回环
-      - name: Install TightVNC
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+
+      # 1. 安装 VNC 并【强制允许本地回环】
+      - name: Install TightVNC and Allow Loopback
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\TightVNC\Server' -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
@@ -34,32 +39,49 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      - name: Start websockify
+      # 2. 把网页服务和穿透塞进同一个步骤，保证不被系统杀掉
+      - name: Start Web and Tunnelmole
         run: |
+          # 关闭防火墙防止拦截
           netsh advfirewall set allprofiles state off
+          
+          # 启动 Python 网页服务
+          Write-Host "Starting websockify..."
           Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -WindowStyle Hidden
-          Start-Sleep -Seconds 3
-        shell: powershell
-
-      # 2. 安装并启动 Tailscale
-      - name: Install and Start Tailscale Funnel
-        run: |
-          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
-          Start-Process -FilePath ".\tailscale-setup.exe" -ArgumentList "/quiet" -Wait
+          Start-Sleep -Seconds 5
           
-          $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
-          & $ts up --authkey ${{ secrets.TS_AUTHKEY }} --hostname "GH-Web-VNC" --accept-routes
+          # 启动 Tunnelmole
+          npm install -g tunnelmole
+          Write-Host "Starting Tunnelmole..."
+          Start-Process -FilePath "cmd.exe" -ArgumentList "/c tmole 6080 > tmole.log 2>&1" -WindowStyle Hidden
           
-          $domain = & $ts status --json | ConvertFrom-Json | Select-Object -ExpandProperty Self | Select-Object -ExpandProperty DNSName
-          $domain = $domain.TrimEnd('.')
+          # 抓取链接
+          Write-Host "Waiting for URL..."
+          $url = ""
+          for ($i=0; $i -lt 15; $i++) {
+              Start-Sleep -Seconds 2
+              if (Test-Path "tmole.log") {
+                  $content = Get-Content "tmole.log" -Raw
+                  if ($content -match "https://[a-zA-Z0-9-]+\.tunnelmole\.net") {
+                      $url = $matches[0]
+                      break
+                  }
+              }
+          }
           
-          # 【已修复】最新版 Tailscale 的正确 Funnel 命令
-          & $ts funnel --bg 6080
+          # 输出完整的 iPad 访问链接
+          if ($url -ne "") {
+              Write-Host "=================================================="
+              Write-Host "YOUR WEB DESKTOP URL IS:"
+              Write-Host "$url/vnc.html"
+              Write-Host "PASSWORD: password"
+              Write-Host "=================================================="
+          } else {
+              Write-Host "TIMEOUT. LOG:"
+              if (Test-Path "tmole.log") { Get-Content "tmole.log" }
+              exit 1
+          }
           
-          Write-Host "=================================================="
-          Write-Host "YOUR WEB DESKTOP URL IS:"
-          Write-Host "https://$domain/vnc.html"
-          Write-Host "=================================================="
-          
+          # 死循环保活
           while ($true) { Start-Sleep -Seconds 3600 }
         shell: powershell
