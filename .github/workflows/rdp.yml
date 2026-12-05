@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Cloudflare Clean)
+name: Windows Web Desktop (Localtunnel)
 
 on:
   workflow_dispatch:
@@ -39,21 +39,20 @@ jobs:
           if (-not $test.TcpTestSucceeded) { exit 1 }
         shell: powershell
 
-      - name: Start Cloudflare Tunnel
+      - name: Start Localtunnel
         run: |
-          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
+          # 使用 npm 安装 localtunnel
+          npm install -g localtunnel
           
-          # 确保每次生成全新的 URL
-          Start-Process -FilePath "cmd.exe" -ArgumentList "/c .\cloudflared.exe tunnel --url http://127.0.0.1:6080 > cf.log 2>&1" -WindowStyle Hidden
+          Write-Host "Starting localtunnel..."
+          $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c lt --port 6080 > lt.log 2>&1" -PassThru -NoNewWindow
           
-          Write-Host "Waiting for Cloudflare URL (Max 30s)..."
           $url = ""
-          for ($i=0; $i -lt 30; $i++) {
+          for ($i=0; $i -lt 20; $i++) {
               Start-Sleep -Seconds 1
-              if (Test-Path "cf.log") {
-                  $content = Get-Content "cf.log" -Raw
-                  # 精确匹配 trycloudflare.com 的链接，绝不误伤
-                  if ($content -match "https://[a-zA-Z0-9-]+\.trycloudflare\.com") {
+              if (Test-Path "lt.log") {
+                  $content = Get-Content "lt.log" -Raw
+                  if ($content -match "https://[a-zA-Z0-9-]+\.loca\.lt") {
                       $url = $matches[0]
                       break
                   }
@@ -66,7 +65,8 @@ jobs:
               Write-Host "$url/vnc.html"
               Write-Host "=================================================="
           } else {
-              Write-Host "Failed to get URL. Re-run the workflow."
+              Write-Host "TIMEOUT. LOG:"
+              Get-Content "lt.log"
               exit 1
           }
           Start-Sleep -Seconds 21600
