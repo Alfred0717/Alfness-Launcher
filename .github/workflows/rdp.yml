@@ -12,13 +12,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 安装 Python
       - name: Setup Python
         uses: actions/setup-python@v4
         with:
           python-version: '3.10'
 
-      # 安装 TightVNC
+      # 1. 安装 TightVNC 服务端，设置密码为 password
       - name: Install TightVNC
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
@@ -26,7 +25,7 @@ jobs:
           Set-Service tvnserver -StartupType Automatic
         shell: powershell
 
-      # 安装 noVNC
+      # 2. 安装 websockify 并下载 noVNC 网页文件
       - name: Setup noVNC
         run: |
           python -m pip install --upgrade pip
@@ -35,39 +34,54 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      # 启动本地网页服务
+      # 3. 启动本地网页转接服务 (VNC 5900 -> Web 6080)
       - name: Start websockify
         run: |
-          Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -NoNewWindow
-          Start-Sleep -Seconds 3
+          $proc = Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -PassThru -NoNewWindow
+          Start-Sleep -Seconds 5
+          
+          $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
+          if ($test.TcpTestSucceeded) {
+              Write-Host "SUCCESS: websockify is running on port 6080."
+          } else {
+              Write-Host "ERROR: websockify failed to start."
+              exit 1
+          }
         shell: powershell
 
-      # 安装 Tailscale
+      # 4. 安装 Tailscale
       - name: Install Tailscale
         run: |
           Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
           Start-Process -FilePath ".\tailscale-setup.exe" -ArgumentList "/quiet" -Wait
         shell: powershell
 
-      # 启动 Tailscale Funnel (国内直连公网域名)
+      # 5. 启动 Tailscale Funnel 生成公网直连网页
       - name: Start Funnel
         run: |
           $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
           
-          # 登录并加入你的网络
+          # 登录并加入你的虚拟网络
           & $ts up --authkey ${{ secrets.TS_AUTHKEY }} --hostname "GH-Web-VNC" --accept-routes
           
-          # 获取机器的专属域名 (xxx.tailxxxx.ts.net)
+          # 获取当前机器的专属域名
           $domain = & $ts status --json | ConvertFrom-Json | Select-Object -ExpandProperty Self | Select-Object -ExpandProperty DNSName
-          $domain = $domain.TrimEnd('.')  # 去掉末尾的点
+          $domain = $domain.TrimEnd('.')
           
-          # 【核心】开启 Funnel，将本地 6080 映射到公网 443 端口
-          & $ts funnel --bg 6080 on
+          # 【已修复】官方最新版命令，去掉 on
+          & $ts funnel --bg 6080
           
           Write-Host "=================================================="
           Write-Host "YOUR PUBLIC WEB DESKTOP URL IS:"
           Write-Host "https://$domain/vnc.html"
           Write-Host "=================================================="
           
+          # 挂机 6 小时
           Start-Sleep -Seconds 21600
+        shell: powershell
+
+      # 6. 收尾清理
+      - name: Cleanup
+        if: always()
+        run: Stop-Service tvnserver -ErrorAction SilentlyContinue
         shell: powershell
