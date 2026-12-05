@@ -1,4 +1,4 @@
-name: Windows Web Desktop (TigerVNC No Pass)
+name: Windows Web Desktop (TightVNC Perfect)
 
 on:
   workflow_dispatch:
@@ -17,21 +17,32 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 下载并静默安装 TigerVNC
-      - name: Install TigerVNC
+      # 1. 使用 choco 极速安装 TightVNC
+      - name: Install TightVNC
         run: |
-          Invoke-WebRequest -Uri "https://github.com/TigerVNC/tigervnc/releases/download/v1.13.1/tigervnc64-1.13.1.exe" -OutFile "tigervnc.exe"
-          Start-Process -FilePath ".\tigervnc.exe" -ArgumentList "/S" -Wait
+          choco install tightvnc -y --no-progress
           netsh advfirewall set allprofiles state off | Out-Null
         shell: powershell
 
-      # 2. 以【无密码模式】启动 TigerVNC
-      - name: Start TigerVNC Server
+      # 2. 用官方命令设置密码，修改回环权限，并彻底重启服务
+      - name: Configure TightVNC
         run: |
-          Write-Host "Starting TigerVNC Server..."
-          # 使用 -SecurityTypes None 彻底关闭密码验证，走本地回环
-          Start-Process -FilePath "C:\Program Files\TigerVNC\vncserver.exe" -ArgumentList "-localhost=1 -SecurityTypes=None -rfbport=5900" -WindowStyle Hidden
-          Start-Sleep -Seconds 3
+          $tvn = "$env:ProgramFiles\TightVNC\tvnserver.exe"
+          
+          # 使用官方工具直接设置密码为 password
+          & $tvn -setpasswd password
+          
+          # 强制允许本地回环（网页服务转接 VNC 必须用到）
+          $path64 = 'HKLM:\SOFTWARE\TightVNC\Server'
+          $path32 = 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server'
+          if (Test-Path $path64) { Set-ItemProperty -Path $path64 -Name 'AllowLoopback' -Value 1 -Type DWord }
+          if (Test-Path $path32) { Set-ItemProperty -Path $path32 -Name 'AllowLoopback' -Value 1 -Type DWord }
+          
+          # 强制停止并重新启动服务，让密码和回环配置真正生效！
+          & $tvn -stop
+          Start-Sleep -Seconds 2
+          & $tvn -start
+          Start-Sleep -Seconds 2
         shell: powershell
 
       - name: Setup noVNC
