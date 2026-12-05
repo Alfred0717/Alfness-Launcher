@@ -1,4 +1,4 @@
-name: Windows Web Desktop (TigerVNC Fast)
+name: Windows Web Desktop (UltraVNC Ultimate)
 
 on:
   workflow_dispatch:
@@ -17,36 +17,38 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 极速安装 TigerVNC
-      - name: Install TigerVNC
+      # 1. 安装 UltraVNC
+      - name: Install UltraVNC
         run: |
-          choco install tigervnc -y --no-progress
+          choco install ultravnc -y --no-progress
           netsh advfirewall set allprofiles state off | Out-Null
         shell: powershell
 
-      # 2. 直接使用已知路径启动，彻底告别卡死
-      - name: Start TigerVNC (No Password)
+      # 2. 精准定位 UltraVNC 并使用官方命令设置密码
+      - name: Configure UltraVNC
         run: |
-          Write-Host "Starting TigerVNC directly..."
-          
-          # 因为 choco 明确提示了路径，直接指向该目录
-          $vncDir = "C:\Program Files\TigerVNC"
-          $vncExe = ""
-          
-          if (Test-Path "$vncDir\vncserver.exe") {
-              $vncExe = "$vncDir\vncserver.exe"
-          } elseif (Test-Path "$vncDir\winvnc4.exe") {
-              $vncExe = "$vncDir\winvnc4.exe"
-          } else {
-              # 如果依然没有，我们直接指定绝对路径
-              $vncExe = "$vncDir\vncserver.exe" 
+          # 智能查找 winvnc.exe 的实际路径
+          $vncExe = "C:\Program Files\uvnc bvba\UltraVNC\winvnc.exe"
+          if (-not (Test-Path $vncExe)) {
+              $vncExe = (Get-ChildItem -Path "C:\Program Files" -Filter "winvnc.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
           }
           
           Write-Host "Found VNC Server at: $vncExe"
           
-          # 启动 VNC 服务：免密码，端口 5900，只允许本地
-          Start-Process -FilePath $vncExe -ArgumentList "-SecurityTypes None -rfbport 5900 -localhost" -WindowStyle Hidden
-          Start-Sleep -Seconds 3
+          # 官方命令设置密码
+          & $vncExe -setpasswd password
+          
+          # 修改注册表，彻底允许本地回环连接
+          $regPath = 'HKLM:\SOFTWARE\ORL\WinVNC3\Default'
+          if (Test-Path $regPath) {
+              Set-ItemProperty -Path $regPath -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+          }
+          
+          # 重启 UltraVNC 服务，让密码和回环配置生效
+          & $vncExe -stop
+          Start-Sleep -Seconds 2
+          & $vncExe -start
+          Start-Sleep -Seconds 2
         shell: powershell
 
       - name: Setup noVNC
