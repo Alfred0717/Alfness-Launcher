@@ -1,4 +1,4 @@
-name: Windows Web Desktop (100% Success)
+name: Windows Web Desktop (Tailscale Funnel Ultimate)
 
 on:
   workflow_dispatch:
@@ -17,17 +17,13 @@ jobs:
         with:
           python-version: '3.10'
 
-      - name: Install TightVNC and Allow Loopback
+      # 1. 安装 VNC 并允许本地回环
+      - name: Install TightVNC
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
-          
-          # 【核心修复】强行修改注册表，允许 Loopback（本地回环）连接
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\TightVNC\Server' -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server' -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
-          
-          # 重启 VNC 服务让配置生效
           Restart-Service tvnserver -ErrorAction SilentlyContinue
-          Start-Service tvnserver -ErrorAction SilentlyContinue
         shell: powershell
 
       - name: Setup noVNC
@@ -38,41 +34,32 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      - name: Start Web and Cloudflare Tunnel
+      - name: Start websockify
         run: |
-          # 暴力关闭防火墙
           netsh advfirewall set allprofiles state off
-          
-          # 启动网页服务
           Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -WindowStyle Hidden
-          Start-Sleep -Seconds 5
+          Start-Sleep -Seconds 3
+        shell: powershell
+
+      # 2. 安装并启动 Tailscale
+      - name: Install and Start Tailscale Funnel
+        run: |
+          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
+          Start-Process -FilePath ".\tailscale-setup.exe" -ArgumentList "/quiet" -Wait
           
-          # 启动 Cloudflare 隧道
-          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
-          Start-Process -FilePath "cmd.exe" -ArgumentList "/c .\cloudflared.exe tunnel --url http://127.0.0.1:6080 > cf.log 2>&1" -WindowStyle Hidden
+          $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
+          & $ts up --authkey ${{ secrets.TS_AUTHKEY }} --hostname "GH-Web-VNC" --accept-routes
           
-          Write-Host "Waiting for URL..."
-          $url = ""
-          for ($i=0; $i -lt 20; $i++) {
-              Start-Sleep -Seconds 2
-              if (Test-Path "cf.log") {
-                  $content = Get-Content "cf.log" -Raw
-                  if ($content -match "https://[a-zA-Z0-9-]+\.trycloudflare\.com") {
-                      $url = $matches[0]
-                      break
-                  }
-              }
-          }
+          $domain = & $ts status --json | ConvertFrom-Json | Select-Object -ExpandProperty Self | Select-Object -ExpandProperty DNSName
+          $domain = $domain.TrimEnd('.')
           
-          if ($url -ne "") {
-              Write-Host "=================================================="
-              Write-Host "YOUR WEB DESKTOP URL IS:"
-              Write-Host "$url/vnc.html"
-              Write-Host "=================================================="
-          } else {
-              Write-Host "TIMEOUT."
-              exit 1
-          }
+          # 【已修复】最新版 Tailscale 的正确 Funnel 命令
+          & $ts funnel --bg 6080
+          
+          Write-Host "=================================================="
+          Write-Host "YOUR WEB DESKTOP URL IS:"
+          Write-Host "https://$domain/vnc.html"
+          Write-Host "=================================================="
           
           while ($true) { Start-Sleep -Seconds 3600 }
         shell: powershell
