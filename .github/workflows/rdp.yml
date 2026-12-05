@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Tunnelmole Unified)
+name: Windows Web Desktop (Final Absolute)
 
 on:
   workflow_dispatch:
@@ -17,11 +17,6 @@ jobs:
         with:
           python-version: '3.10'
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v3
-        with:
-          node-version: '18'
-
       - name: Install TightVNC
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
@@ -36,40 +31,52 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      # 【合并为一步】启动 web 服务并立刻穿透，防止进程被系统杀掉
-      - name: Start Web and Tunnel
+      - name: Start Web and Cloudflare Tunnel
         run: |
-          # 1. 启动 Python 网页服务
-          Write-Host "Starting websockify..."
-          $webProc = Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -PassThru -NoNewWindow
+          # 1. 暴力关闭 Windows 防火墙（阻断的罪魁祸首）
+          netsh advfirewall set allprofiles state off
           
-          # 2. 等待端口就绪
-          for ($i=0; $i -lt 10; $i++) {
-              Start-Sleep -Seconds 1
-              $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
-              if ($test.TcpTestSucceeded) { break }
-          }
+          # 2. 无缓冲启动 websockify（不输出任何日志，防止卡死）
+          Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -WindowStyle Hidden
           
-          # 3. 安装并启动 Tunnelmole
-          npm install -g tunnelmole
-          Write-Host "Starting Tunnelmole..."
-          $tmoleProc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c tmole 6080 > tmole.log 2>&1" -PassThru -NoNewWindow
-          
-          # 4. 获取链接
-          Write-Host "Waiting for URL..."
-          $url = ""
+          # 3. 必须等到真实的 HTTP 200 响应才算启动成功
+          Write-Host "Testing HTTP service..."
+          $isReady = $false
           for ($i=0; $i -lt 15; $i++) {
               Start-Sleep -Seconds 2
-              if (Test-Path "tmole.log") {
-                  $content = Get-Content "tmole.log" -Raw
-                  if ($content -match "https://[a-zA-Z0-9-]+\.tunnelmole\.net") {
+              try {
+                  $res = Invoke-WebRequest -Uri "http://127.0.0.1:6080/vnc.html" -UseBasicParsing -TimeoutSec 2
+                  if ($res.StatusCode -eq 200) {
+                      $isReady = $true
+                      break
+                  }
+              } catch {}
+          }
+          
+          if (-not $isReady) {
+              Write-Host "ERROR: websockify failed to start."
+              exit 1
+          }
+          Write-Host "SUCCESS: websockify is fully running."
+
+          # 4. 启动 Cloudflare 隧道
+          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
+          Start-Process -FilePath "cmd.exe" -ArgumentList "/c .\cloudflared.exe tunnel --url http://127.0.0.1:6080 > cf.log 2>&1" -WindowStyle Hidden
+          
+          # 5. 抓取链接
+          Write-Host "Waiting for URL..."
+          $url = ""
+          for ($i=0; $i -lt 20; $i++) {
+              Start-Sleep -Seconds 2
+              if (Test-Path "cf.log") {
+                  $content = Get-Content "cf.log" -Raw
+                  if ($content -match "https://[a-zA-Z0-9-]+\.trycloudflare\.com") {
                       $url = $matches[0]
                       break
                   }
               }
           }
           
-          # 5. 输出链接并挂机
           if ($url -ne "") {
               Write-Host "=================================================="
               Write-Host "YOUR WEB DESKTOP URL IS:"
@@ -77,10 +84,10 @@ jobs:
               Write-Host "=================================================="
           } else {
               Write-Host "TIMEOUT. LOG:"
-              if (Test-Path "tmole.log") { Get-Content "tmole.log" }
+              Get-Content "cf.log"
               exit 1
           }
           
-          # 用死循环挂机，保证这步不结束，上面的进程就永远不会死
+          # 死循环保活，绝不退出
           while ($true) { Start-Sleep -Seconds 3600 }
         shell: powershell
