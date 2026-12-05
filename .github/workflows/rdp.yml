@@ -1,4 +1,4 @@
-name: Windows Web Desktop (TigerVNC No Pass)
+name: Windows Web Desktop (TigerVNC Windows)
 
 on:
   workflow_dispatch:
@@ -17,27 +17,29 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 使用 Chocolatey 极速安装 TigerVNC
+      # 1. 安装 TigerVNC
       - name: Install TigerVNC
         run: |
           choco install tigervnc -y --no-progress
           netsh advfirewall set allprofiles state off | Out-Null
         shell: powershell
 
-      # 2. 启动 TigerVNC，强制免密码 + 仅限本地连接
-      - name: Start TigerVNC
+      # 2. 全盘搜索 winvnc4.exe，找到它并以【无密码模式】启动
+      - name: Start TigerVNC (No Password)
         run: |
-          Write-Host "Starting TigerVNC (No Password)..."
-          # 查找 vncserver.exe 路径，通常在 C:\Program Files\TigerVNC
-          $vncPath = "C:\Program Files\TigerVNC\vncserver.exe"
-          if (-not (Test-Path $vncPath)) {
-              $vncPath = (Get-ChildItem -Path "C:\Program Files" -Filter "vncserver.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          Write-Host "Searching for winvnc4.exe..."
+          $vncExe = (Get-ChildItem -Path "C:\Program Files" -Filter "winvnc*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          
+          if (-not $vncExe) {
+              Write-Host "Not found. Downloading official installer..."
+              Invoke-WebRequest -Uri "https://sourceforge.net/projects/tigervnc/files/stable/1.13.1/tigervnc64-1.13.1.exe/download" -OutFile "tigervnc.exe"
+              Start-Process -FilePath ".\tigervnc.exe" -ArgumentList "/S" -Wait
+              $vncExe = "C:\Program Files\TigerVNC\winvnc4.exe"
           }
           
-          Write-Host "VNC Path: $vncPath"
-          
-          # -SecurityTypes None 彻底免密，-localhost 绑定本地回环
-          Start-Process -FilePath $vncPath -ArgumentList "-SecurityTypes None -rfbport 5900 -localhost" -WindowStyle Hidden
+          Write-Host "Found VNC Server at: $vncExe"
+          # 启动 VNC 服务：免密码，端口 5900
+          Start-Process -FilePath $vncExe -ArgumentList "-SecurityTypes None -rfbport 5900" -WindowStyle Hidden
           Start-Sleep -Seconds 3
         shell: powershell
 
