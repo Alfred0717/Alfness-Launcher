@@ -1,4 +1,4 @@
-name: Windows Web Desktop (UltraVNC)
+name: Windows Web Desktop (TightVNC IPv4 Force)
 
 on:
   workflow_dispatch:
@@ -17,31 +17,35 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 极速安装 UltraVNC
-      - name: Install UltraVNC
+      # 1. 安装 TightVNC
+      - name: Install TightVNC
         run: |
-          choco install ultravnc -y --no-progress
+          choco install tightvnc -y --no-progress
           netsh advfirewall set allprofiles state off | Out-Null
         shell: powershell
 
-      # 2. 配置 UltraVNC 密码并重启服务
-      - name: Configure UltraVNC
+      # 2. 强制配置 IPv4 监听 + 密码 + 回环
+      - name: Configure TightVNC
         run: |
-          $uvnc = "$env:ProgramFiles\uvnc bvba\UltraVNC\winvnc.exe"
+          $tvn = "$env:ProgramFiles\TightVNC\tvnserver.exe"
           
-          # 使用官方工具静默设置密码
-          & $uvnc -setpasswd password
+          # 设置密码
+          & $tvn -setpasswd password
           
-          # 强制允许本地回环
-          $path = 'HKLM:\SOFTWARE\ORL\WinVNC3\Default'
+          # 暴力改注册表
+          $path = 'HKLM:\SOFTWARE\TightVNC\Server'
           if (Test-Path $path) {
-              Set-ItemProperty -Path $path -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+              Set-ItemProperty -Path $path -Name 'AllowLoopback' -Value 1 -Type DWord
+              Set-ItemProperty -Path $path -Name 'QueryAccept' -Value 0 -Type DWord
+              # 强制只监听 IPv4
+              Set-ItemProperty -Path $path -Name 'ListenIPv4' -Value 1 -Type DWord
+              Set-ItemProperty -Path $path -Name 'ListenIPv6' -Value 0 -Type DWord
           }
           
-          # 暴力重启 UltraVNC 服务
-          Stop-Service uvnc_service -Force -ErrorAction SilentlyContinue
+          # 纯 PowerShell 语法重启服务，绝不报错
+          Get-Process tvnserver -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
-          Start-Service uvnc_service -ErrorAction SilentlyContinue
+          Start-Service tvnserver -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
         shell: powershell
 
