@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Tunnelmole Final)
+name: Windows Web Desktop (Tunnelmole Unified)
 
 on:
   workflow_dispatch:
@@ -36,31 +36,26 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      # 【核心修复】直接启动 Python 并重定向日志，绝不闪退
-      - name: Start websockify
+      # 【合并为一步】启动 web 服务并立刻穿透，防止进程被系统杀掉
+      - name: Start Web and Tunnel
         run: |
+          # 1. 启动 Python 网页服务
           Write-Host "Starting websockify..."
-          $proc = Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -RedirectStandardOutput "web.log" -RedirectStandardError "web_err.log" -PassThru -NoNewWindow
-          Start-Sleep -Seconds 5
+          $webProc = Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -PassThru -NoNewWindow
           
-          Write-Host "Testing port 6080..."
-          $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
-          if ($test.TcpTestSucceeded) {
-              Write-Host "SUCCESS: Port 6080 is OPEN!"
-          } else {
-              Write-Host "ERROR: Port 6080 is CLOSED!"
-              Get-Content web_err.log -ErrorAction SilentlyContinue
-              exit 1
+          # 2. 等待端口就绪
+          for ($i=0; $i -lt 10; $i++) {
+              Start-Sleep -Seconds 1
+              $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
+              if ($test.TcpTestSucceeded) { break }
           }
-        shell: powershell
-
-      - name: Start Tunnelmole Tunnel
-        run: |
+          
+          # 3. 安装并启动 Tunnelmole
           npm install -g tunnelmole
-          
           Write-Host "Starting Tunnelmole..."
-          Start-Process -FilePath "cmd.exe" -ArgumentList "/c tmole 6080 > tmole.log 2>&1" -WindowStyle Hidden
+          $tmoleProc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c tmole 6080 > tmole.log 2>&1" -PassThru -NoNewWindow
           
+          # 4. 获取链接
           Write-Host "Waiting for URL..."
           $url = ""
           for ($i=0; $i -lt 15; $i++) {
@@ -74,6 +69,7 @@ jobs:
               }
           }
           
+          # 5. 输出链接并挂机
           if ($url -ne "") {
               Write-Host "=================================================="
               Write-Host "YOUR WEB DESKTOP URL IS:"
@@ -84,5 +80,7 @@ jobs:
               if (Test-Path "tmole.log") { Get-Content "tmole.log" }
               exit 1
           }
-          Start-Sleep -Seconds 21600
+          
+          # 用死循环挂机，保证这步不结束，上面的进程就永远不会死
+          while ($true) { Start-Sleep -Seconds 3600 }
         shell: powershell
