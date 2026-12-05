@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Pinggy Final)
+name: Windows Web Desktop (Tunnelmole)
 
 on:
   workflow_dispatch:
@@ -17,6 +17,11 @@ jobs:
         with:
           python-version: '3.10'
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+
       - name: Install TightVNC
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
@@ -33,31 +38,33 @@ jobs:
 
       - name: Start websockify
         run: |
-          # 用 cmd 后台启动，防止进程莫名退出
           Start-Process -FilePath "cmd.exe" -ArgumentList "/c python -m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900 > ws.log 2>&1" -WindowStyle Hidden
           Start-Sleep -Seconds 5
           $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
           if (-not $test.TcpTestSucceeded) { exit 1 }
         shell: powershell
 
-      - name: Start Pinggy Tunnel
+      # 使用 Tunnelmole 穿透，极度稳定
+      - name: Start Tunnelmole Tunnel
         run: |
-          Write-Host "Starting Pinggy HTTP tunnel..."
-          # 【核心修复】加上 -tt 参数强制分配伪终端，否则 Pinggy 不给链接
-          $proc = Start-Process -FilePath "ssh" -ArgumentList "-tt -p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R0:127.0.0.1:6080 a.pinggy.io" -RedirectStandardOutput "pinggy.log" -RedirectStandardError "pinggy.err" -PassThru -NoNewWindow
+          Write-Host "Installing Tunnelmole..."
+          npm install -g tunnelmole
+          
+          Write-Host "Starting Tunnelmole..."
+          # 后台运行，将输出重定向到日志
+          Start-Process -FilePath "cmd.exe" -ArgumentList "/c tmole 6080 > tmole.log 2>&1" -WindowStyle Hidden
           
           Write-Host "Waiting for URL..."
           $url = ""
-          for ($i=0; $i -lt 20; $i++) {
+          for ($i=0; $i -lt 15; $i++) {
               Start-Sleep -Seconds 2
-              $content = ""
-              if (Test-Path "pinggy.log") { $content += Get-Content "pinggy.log" -Raw }
-              if (Test-Path "pinggy.err") { $content += Get-Content "pinggy.err" -Raw }
-              
-              # 匹配 Pinggy 的域名
-              if ($content -match "https://[a-zA-Z0-9-]+\.pinggy\.[a-z]+") {
-                  $url = $matches[0]
-                  break
+              if (Test-Path "tmole.log") {
+                  $content = Get-Content "tmole.log" -Raw
+                  # 匹配隧道输出的 URL
+                  if ($content -match "https://[a-zA-Z0-9-]+\.tunnelmole\.net") {
+                      $url = $matches[0]
+                      break
+                  }
               }
           }
           
@@ -68,8 +75,7 @@ jobs:
               Write-Host "=================================================="
           } else {
               Write-Host "TIMEOUT. LOG:"
-              Get-Content "pinggy.log" -ErrorAction SilentlyContinue
-              Get-Content "pinggy.err" -ErrorAction SilentlyContinue
+              if (Test-Path "tmole.log") { Get-Content "tmole.log" }
               exit 1
           }
           Start-Sleep -Seconds 21600
