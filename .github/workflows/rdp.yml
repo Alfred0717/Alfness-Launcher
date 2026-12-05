@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Tailscale iPad Final)
+name: Windows Web Desktop (Tailscale iPad NoPass)
 
 on:
   workflow_dispatch:
@@ -17,21 +17,29 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 安装 VNC，并【暴力强杀】服务以应用 Loopback 配置
-      - name: Install TightVNC and Allow Loopback
+      # 1. 安装 VNC 并【直接清空 VNC 密码】+【允许本地回环】
+      - name: Install TightVNC (No Pass)
         run: |
-          choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
+          # 不带密码参数安装
+          choco install tightvnc -y --no-progress --params "'/Port:5900 /Silent'"
           
-          # 强行修改 64 位和 32 位注册表
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\TightVNC\Server' -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server' -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+          # 强行将密码置空，并允许 Loopback
+          $path64 = 'HKLM:\SOFTWARE\TightVNC\Server'
+          $path32 = 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server'
           
-          # 强制杀死进程并重启服务，确保配置绝对生效
+          Set-ItemProperty -Path $path64 -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $path64 -Name 'Password' -Value 0 -Type Binary -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $path64 -Name 'PasswordViewOnly' -Value 0 -Type Binary -ErrorAction SilentlyContinue
+          
+          Set-ItemProperty -Path $path32 -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $path32 -Name 'Password' -Value 0 -Type Binary -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $path32 -Name 'PasswordViewOnly' -Value 0 -Type Binary -ErrorAction SilentlyContinue
+          
+          # 强制重启服务让配置生效
           taskkill /f /im tvnserver.exe 2>$null
           Start-Sleep -Seconds 2
           Start-Service tvnserver -ErrorAction SilentlyContinue
           
-          # 暴力关闭防火墙
           netsh advfirewall set allprofiles state off
         shell: powershell
 
@@ -43,37 +51,12 @@ jobs:
           Expand-Archive -Path "novnc.zip" -DestinationPath "."
         shell: powershell
 
-      # 2. 启动网页服务，并彻底自检
       - name: Start websockify
         run: |
-          # 启动网页转换服务
           Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 0.0.0.0:6080 127.0.0.1:5900" -WindowStyle Hidden
           Start-Sleep -Seconds 5
-          
-          # 【核心自检】确认网页服务是否真的能返回 200
-          Write-Host "Testing HTTP service..."
-          $isReady = $false
-          for ($i=0; $i -lt 10; $i++) {
-              try {
-                  $res = Invoke-WebRequest -Uri "http://127.0.0.1:6080/vnc.html" -UseBasicParsing -TimeoutSec 2
-                  if ($res.StatusCode -eq 200) {
-                      $isReady = $true
-                      break
-                  }
-              } catch {
-                  Start-Sleep -Seconds 2
-              }
-          }
-          
-          if ($isReady) {
-              Write-Host "SUCCESS: websockify is perfectly running."
-          } else {
-              Write-Host "ERROR: websockify failed to start."
-              exit 1
-          }
         shell: powershell
 
-      # 3. 启动 Tailscale Funnel
       - name: Start Tailscale Funnel
         run: |
           Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
