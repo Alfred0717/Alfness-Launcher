@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Localtunnel)
+name: Windows Web Desktop (Pinggy Final)
 
 on:
   workflow_dispatch:
@@ -33,29 +33,31 @@ jobs:
 
       - name: Start websockify
         run: |
-          $job = Start-Job -ScriptBlock { Set-Location $using:PWD; python -m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900 }
+          # 用 cmd 后台启动，防止进程莫名退出
+          Start-Process -FilePath "cmd.exe" -ArgumentList "/c python -m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900 > ws.log 2>&1" -WindowStyle Hidden
           Start-Sleep -Seconds 5
           $test = Test-NetConnection -ComputerName 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue
           if (-not $test.TcpTestSucceeded) { exit 1 }
         shell: powershell
 
-      - name: Start Localtunnel
+      - name: Start Pinggy Tunnel
         run: |
-          # 使用 npm 安装 localtunnel
-          npm install -g localtunnel
+          Write-Host "Starting Pinggy HTTP tunnel..."
+          # 【核心修复】加上 -tt 参数强制分配伪终端，否则 Pinggy 不给链接
+          $proc = Start-Process -FilePath "ssh" -ArgumentList "-tt -p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R0:127.0.0.1:6080 a.pinggy.io" -RedirectStandardOutput "pinggy.log" -RedirectStandardError "pinggy.err" -PassThru -NoNewWindow
           
-          Write-Host "Starting localtunnel..."
-          $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c lt --port 6080 > lt.log 2>&1" -PassThru -NoNewWindow
-          
+          Write-Host "Waiting for URL..."
           $url = ""
           for ($i=0; $i -lt 20; $i++) {
-              Start-Sleep -Seconds 1
-              if (Test-Path "lt.log") {
-                  $content = Get-Content "lt.log" -Raw
-                  if ($content -match "https://[a-zA-Z0-9-]+\.loca\.lt") {
-                      $url = $matches[0]
-                      break
-                  }
+              Start-Sleep -Seconds 2
+              $content = ""
+              if (Test-Path "pinggy.log") { $content += Get-Content "pinggy.log" -Raw }
+              if (Test-Path "pinggy.err") { $content += Get-Content "pinggy.err" -Raw }
+              
+              # 匹配 Pinggy 的域名
+              if ($content -match "https://[a-zA-Z0-9-]+\.pinggy\.[a-z]+") {
+                  $url = $matches[0]
+                  break
               }
           }
           
@@ -66,7 +68,8 @@ jobs:
               Write-Host "=================================================="
           } else {
               Write-Host "TIMEOUT. LOG:"
-              Get-Content "lt.log"
+              Get-Content "pinggy.log" -ErrorAction SilentlyContinue
+              Get-Content "pinggy.err" -ErrorAction SilentlyContinue
               exit 1
           }
           Start-Sleep -Seconds 21600
