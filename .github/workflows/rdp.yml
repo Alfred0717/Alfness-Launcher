@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Tailscale iPad NoPass)
+name: Windows Web Desktop (TigerVNC No Pass)
 
 on:
   workflow_dispatch:
@@ -17,33 +17,21 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 安装 VNC 并直接注入【空密码】+【允许本地回环】
-      - name: Install TightVNC (No Pass)
+      # 1. 下载并静默安装 TigerVNC
+      - name: Install TigerVNC
         run: |
-          choco install tightvnc -y --no-progress
-          
-          $path64 = 'HKLM:\SOFTWARE\TightVNC\Server'
-          $path32 = 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server'
-          
-          # VNC 的空密码就是 8 个字节的 0
-          $emptyPass = [byte[]](0,0,0,0,0,0,0,0)
-          
-          foreach ($path in @($path64, $path32)) {
-              if (Test-Path $path) {
-                  Set-ItemProperty -Path $path -Name 'Password' -Value $emptyPass -Type Binary
-                  Set-ItemProperty -Path $path -Name 'PasswordViewOnly' -Value $emptyPass -Type Binary
-                  Set-ItemProperty -Path $path -Name 'AllowLoopback' -Value 1 -Type DWord
-                  Set-ItemProperty -Path $path -Name 'QueryAccept' -Value 0 -Type DWord
-                  Set-ItemProperty -Path $path -Name 'DisableTrayIcon' -Value 1 -Type DWord
-              }
-          }
-          
-          # 暴力杀死进程并重启服务让配置生效
-          taskkill /f /im tvnserver.exe 2>$null
-          Start-Sleep -Seconds 2
-          Start-Service tvnserver -ErrorAction SilentlyContinue
-          
-          netsh advfirewall set allprofiles state off
+          Invoke-WebRequest -Uri "https://github.com/TigerVNC/tigervnc/releases/download/v1.13.1/tigervnc64-1.13.1.exe" -OutFile "tigervnc.exe"
+          Start-Process -FilePath ".\tigervnc.exe" -ArgumentList "/S" -Wait
+          netsh advfirewall set allprofiles state off | Out-Null
+        shell: powershell
+
+      # 2. 以【无密码模式】启动 TigerVNC
+      - name: Start TigerVNC Server
+        run: |
+          Write-Host "Starting TigerVNC Server..."
+          # 使用 -SecurityTypes None 彻底关闭密码验证，走本地回环
+          Start-Process -FilePath "C:\Program Files\TigerVNC\vncserver.exe" -ArgumentList "-localhost=1 -SecurityTypes=None -rfbport=5900" -WindowStyle Hidden
+          Start-Sleep -Seconds 3
         shell: powershell
 
       - name: Setup noVNC
