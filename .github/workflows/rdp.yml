@@ -1,4 +1,4 @@
-name: Windows Web Desktop (TightVNC IPv4 Force)
+name: Windows Web Desktop (TigerVNC No Pass)
 
 on:
   workflow_dispatch:
@@ -17,36 +17,28 @@ jobs:
         with:
           python-version: '3.10'
 
-      # 1. 安装 TightVNC
-      - name: Install TightVNC
+      # 1. 使用 Chocolatey 极速安装 TigerVNC
+      - name: Install TigerVNC
         run: |
-          choco install tightvnc -y --no-progress
+          choco install tigervnc -y --no-progress
           netsh advfirewall set allprofiles state off | Out-Null
         shell: powershell
 
-      # 2. 强制配置 IPv4 监听 + 密码 + 回环
-      - name: Configure TightVNC
+      # 2. 启动 TigerVNC，强制免密码 + 仅限本地连接
+      - name: Start TigerVNC
         run: |
-          $tvn = "$env:ProgramFiles\TightVNC\tvnserver.exe"
-          
-          # 设置密码
-          & $tvn -setpasswd password
-          
-          # 暴力改注册表
-          $path = 'HKLM:\SOFTWARE\TightVNC\Server'
-          if (Test-Path $path) {
-              Set-ItemProperty -Path $path -Name 'AllowLoopback' -Value 1 -Type DWord
-              Set-ItemProperty -Path $path -Name 'QueryAccept' -Value 0 -Type DWord
-              # 强制只监听 IPv4
-              Set-ItemProperty -Path $path -Name 'ListenIPv4' -Value 1 -Type DWord
-              Set-ItemProperty -Path $path -Name 'ListenIPv6' -Value 0 -Type DWord
+          Write-Host "Starting TigerVNC (No Password)..."
+          # 查找 vncserver.exe 路径，通常在 C:\Program Files\TigerVNC
+          $vncPath = "C:\Program Files\TigerVNC\vncserver.exe"
+          if (-not (Test-Path $vncPath)) {
+              $vncPath = (Get-ChildItem -Path "C:\Program Files" -Filter "vncserver.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
           }
           
-          # 纯 PowerShell 语法重启服务，绝不报错
-          Get-Process tvnserver -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 2
-          Start-Service tvnserver -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 2
+          Write-Host "VNC Path: $vncPath"
+          
+          # -SecurityTypes None 彻底免密，-localhost 绑定本地回环
+          Start-Process -FilePath $vncPath -ArgumentList "-SecurityTypes None -rfbport 5900 -localhost" -WindowStyle Hidden
+          Start-Sleep -Seconds 3
         shell: powershell
 
       - name: Setup noVNC
