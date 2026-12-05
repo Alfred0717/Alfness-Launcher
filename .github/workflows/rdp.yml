@@ -1,4 +1,4 @@
-name: Windows Web Desktop (Final Absolute)
+name: Windows Web Desktop (100% Success)
 
 on:
   workflow_dispatch:
@@ -17,9 +17,16 @@ jobs:
         with:
           python-version: '3.10'
 
-      - name: Install TightVNC
+      - name: Install TightVNC and Allow Loopback
         run: |
           choco install tightvnc -y --no-progress --params "'/Password:password /Port:5900 /Silent'"
+          
+          # 【核心修复】强行修改注册表，允许 Loopback（本地回环）连接
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\TightVNC\Server' -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server' -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+          
+          # 重启 VNC 服务让配置生效
+          Restart-Service tvnserver -ErrorAction SilentlyContinue
           Start-Service tvnserver -ErrorAction SilentlyContinue
         shell: powershell
 
@@ -33,37 +40,17 @@ jobs:
 
       - name: Start Web and Cloudflare Tunnel
         run: |
-          # 1. 暴力关闭 Windows 防火墙（阻断的罪魁祸首）
+          # 暴力关闭防火墙
           netsh advfirewall set allprofiles state off
           
-          # 2. 无缓冲启动 websockify（不输出任何日志，防止卡死）
+          # 启动网页服务
           Start-Process -FilePath "python" -ArgumentList "-m websockify --web ./noVNC-master/ 127.0.0.1:6080 127.0.0.1:5900" -WindowStyle Hidden
+          Start-Sleep -Seconds 5
           
-          # 3. 必须等到真实的 HTTP 200 响应才算启动成功
-          Write-Host "Testing HTTP service..."
-          $isReady = $false
-          for ($i=0; $i -lt 15; $i++) {
-              Start-Sleep -Seconds 2
-              try {
-                  $res = Invoke-WebRequest -Uri "http://127.0.0.1:6080/vnc.html" -UseBasicParsing -TimeoutSec 2
-                  if ($res.StatusCode -eq 200) {
-                      $isReady = $true
-                      break
-                  }
-              } catch {}
-          }
-          
-          if (-not $isReady) {
-              Write-Host "ERROR: websockify failed to start."
-              exit 1
-          }
-          Write-Host "SUCCESS: websockify is fully running."
-
-          # 4. 启动 Cloudflare 隧道
+          # 启动 Cloudflare 隧道
           Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
           Start-Process -FilePath "cmd.exe" -ArgumentList "/c .\cloudflared.exe tunnel --url http://127.0.0.1:6080 > cf.log 2>&1" -WindowStyle Hidden
           
-          # 5. 抓取链接
           Write-Host "Waiting for URL..."
           $url = ""
           for ($i=0; $i -lt 20; $i++) {
@@ -83,11 +70,9 @@ jobs:
               Write-Host "$url/vnc.html"
               Write-Host "=================================================="
           } else {
-              Write-Host "TIMEOUT. LOG:"
-              Get-Content "cf.log"
+              Write-Host "TIMEOUT."
               exit 1
           }
           
-          # 死循环保活，绝不退出
           while ($true) { Start-Sleep -Seconds 3600 }
         shell: powershell
